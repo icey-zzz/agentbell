@@ -219,8 +219,17 @@ const AgentBell = (() => {
     initialized=false;
     keys(row) { return (row.pending||row.requests||[]).map(id=>JSON.stringify([row.id,id])); }
     mute(row,now,snooze=false) {
-      for(const key of this.keys(row)) this.muted.set(key,{until:snooze?now+60000:Infinity,expires:now+day});
+      for(const key of this.keys(row)) {
+        this.muted.set(key,{until:snooze?now+60000:Infinity,expires:now+day});
+        this.reminders.delete(key);
+      }
       this.unread.delete(row.id);
+    }
+    restore(row) {
+      for(const key of this.keys(row)) this.muted.delete(key);
+    }
+    hasReminder(row) {
+      return this.keys(row).some(key=>this.reminders.has(key));
     }
     status(row,now) {
       const keys=this.keys(row);

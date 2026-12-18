@@ -478,3 +478,146 @@ test('Antigravity native hook commands survive a full background cycle without c
     assert.equal(classify([...parse(raw).groups.values()][0]).state,expected);
   }
 });
+
+const island=require('./island-model.js');
+const menuModel=require('./menu-model.js');
+function harness() {
+  const sheet=new island.State(), box=new Inbox();
+  const feed={sessions:[]};
+  const add=(id,kind='PermissionPrompt')=>{
+    const row={id,source:'claude',name:'private label · '+id,events:[event(kind)]};
+    feed.sessions.push(row);
+    return row;
+  };
+  const update=(delta=0,allow=true)=>{
+    const now=base+delta;
+    const view=menuModel.snapshot(feed,now,box);
+    const opened=sheet.update(view,allow,now);
+    return {view,opened,layout:sheet.layout(view,false,now,850)};
+  };
+  update();
+  return {add,sheet,box,update,feed};
+}
+test('Island interrupts only on explicit prompts, masks aliases, and retracts after a result',()=>{
+  const {add,sheet,update}=harness();
+  add('a','PermissionRequest');add('b','PostToolUseFailure');
+  assert.equal(update().opened,false);
+  assert.equal(sheet.open,false);
+  const source=add('claude:ddff00112233');
+  const {opened,layout}=update(2000);
+  assert.ok(opened);
+  assert.equal(layout.count,1);
+  assert.equal(layout.total,3);
+  assert.equal(layout.rows[0].name,'会话 · ddff0011');
+  assert.ok(!JSON.stringify(layout).includes('private label'));
+  assert.equal(update(3000).opened,false);
+  sheet.detail=source.id;
+  source.events.push(event('PostToolUse',3250));
+  assert.equal(update(3500).layout.open,false);
+  assert.equal(sheet.detail,'');
+  sheet.expand('all',base+3500);
+  assert.ok(update(3600).layout.rows.every(r=>r.name.includes('private label')));
+});
+test('Old, muted, automatically resolved and disabled alerts stay quiet',()=>{
+  const {add,sheet,feed,update}=harness();
+  add('a');
+  const existing=menuModel.snapshot(feed,base,new Inbox());
+  assert.equal(sheet.update(existing,true,base),false);
+  assert.ok(!sheet.open);
+  add('b').events.push(event('PostToolUse'));
+  assert.equal(update(1,false).opened,false);
+  assert.equal(update(2,true).opened,false);
+  assert.equal(update(120001).layout.count,0);
+  assert.equal(update(86400001).view.all.length,0);
+});
+test('Island groups concurrent sessions, withdrawing just the resolved one',()=>{
+  const {add,update,sheet}=harness();
+  const a=add('a'),b=add('b');
+  assert.equal(update().layout.count,2);
+  a.events.push(event('PostToolUse',1));
+  assert.deepEqual(update(1).layout.rows.map(r=>r.id),['b']);
+  b.events.push(event('Stop',2));
+  assert.equal(update(2).layout.open,false);
+  assert.equal(sheet.ready,false);
+});
+test('A snoozed prompt that resolves never returns. An expired snooze fires once',()=>{
+  const {add,update,box,sheet}=harness();
+  const a=add('a');
+  add('b');
+  for(const row of update().view.all) box.mute(row,base,true);
+  a.events.push(event('Stop',1));
+  assert.equal(update(59000).layout.open,false);
+  const once=update(60000);
+  assert.equal(once.opened,true);
+  assert.deepEqual(once.layout.rows.map(r=>r.id),['b']);
+  assert.equal(update(60001).opened,false);
+  box.mute(once.view.all[0],base+61000);
+  assert.equal(update(61000).layout.open,false);
+  box.restore(once.view.all[0]);
+  assert.equal(update(62000).opened,false);
+  assert.equal(sheet.ready,true);
+});
+test('A manual reminder may surface a verification without turning it into an approval',()=>{
+  const {add,box,update}=harness();
+  add('a','PermissionRequest');
+  box.mute(update().view.all[0],base,true);
+  const due=update(60001);
+  assert.equal(due.opened,true);
+  assert.equal(due.layout.rows[0].state,'verify');
+  assert.equal(update(66000).opened,false);
+});
+test('Buttons identify the rendered request and route, not just the session',()=>{
+  const {add,update}=harness();
+  const row=add('a');
+  const first=update().layout.rows[0];
+  row.events.push(event('Stop',1),event('UserPromptSubmit',2),event('PermissionPrompt',3));
+  const second=update(4);
+  assert.notEqual(first.token,second.layout.rows[0].token);
+  const r=second.view.all[0];
+  assert.notEqual(island.token(r),island.token({...r,route:'orca'}));
+  assert.notEqual(island.token(r),island.token({...r,pending:[...r.pending,'other']}));
+});
+test('Hover waits for intent, holds the list, and collapses on exit or timeout',()=>{
+  const {sheet,update,add}=harness();
+  sheet.hover(true,base);sheet.tick(base+219);
+  assert.ok(!sheet.open);
+  sheet.hover(false,base+219);sheet.tick(base+500);
+  assert.ok(!sheet.open);
+  sheet.hover(true,base+501);sheet.tick(base+721);
+  assert.ok(sheet.open && sheet.tab==='all');
+  add('a');
+  assert.equal(update(800).opened,false);
+  assert.equal(sheet.tab,'all');
+  sheet.hover(false,base+1000);sheet.tick(base+1699);
+  assert.ok(sheet.open);
+  sheet.tick(base+1700);
+  assert.ok(!sheet.open);
+  add('b');update(2000);
+  sheet.tick(base+8999);assert.ok(sheet.open);
+  sheet.tick(base+9000);assert.ok(!sheet.open);
+  assert.equal(update(9999).layout.count,2);
+  assert.equal(island.elapsed(base,base+128000),'2 分 08 秒');
+});
+test('All sessions and a fresh prompt beyond page one stay reachable on a short display',()=>{
+  const {add,feed,sheet,update}=harness();
+  for(let i=0;i<20;i++) add(String(i));
+  update();
+  add('new');
+  const {view,layout}=update(1000);
+  assert.ok(layout.rows.some(r=>r.id==='new'));
+  assert.equal(view.hidden,9);
+  sheet.expand('all',base+1100);
+  const ids=new Set();
+  for(let i=0;i<20;i++) {
+    sheet.page=i;
+    const page=sheet.layout(view,false,base,350);
+    assert.ok(page.height<=350);
+    page.rows.forEach(r=>ids.add(r.id));
+    if(page.page===page.pages-1) break;
+  }
+  assert.equal(ids.size,21);
+  feed.sessions.splice(1);
+  const after=update(1500).layout;
+  assert.equal(after.page,0);
+  assert.equal(after.pages,1);
+});

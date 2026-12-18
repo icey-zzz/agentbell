@@ -146,12 +146,91 @@ function run(argv) {
     m.addItem(e);
     return e;
   }
+  // A single delivery path per prompt. Hover timers run only while a transition is pending.
+  let island, islandTimer, islandMode=true, savedMode=true, islandNotices=0;
+  const sheet=new BellIsland.State(), demoResolved=new Set();
+  function hasIsland() {return islandMode && !logs.length;}
+  function scheduleIsland() {
+    if(islandTimer) { islandTimer.invalidate; islandTimer=null; }
+    if(hasIsland() && sheet.due)
+      islandTimer=$.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
+        Math.max(0.01,(sheet.due-Date.now())/1000),target,'islandTick:',null,false);
+  }
+  function hideIsland() {
+    sheet.reset();
+    if(islandTimer) {islandTimer.invalidate;islandTimer=null;}
+    if(island) island.hide();
+  }
+  function paintIsland() {
+    if(!hasIsland()) return;
+    try {
+      if(!island) island=createIslandPanel(target);
+      island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now());
+    } catch(error) {
+      if(testing) throw error;
+      islandMode=false;
+      hideIsland();
+      warning='顶部窗口不可用，已切换到系统通知';
+    }
+  }
+  function hoverIsland(inside) {
+    if(!hasIsland()) return;
+    sheet.hover(inside,Date.now());
+    scheduleIsland();
+  }
+  function showIsland(tab) {
+    sheet.expand(tab || (sheet.ready?'todo':'all'),Date.now());
+    paintIsland();
+    scheduleIsland();
+  }
+  function actOnIsland(sender) {
+    const item=island?.buttons.get(Number(sender.tag));
+    if(!item || !hasIsland()) return;
+    const {action,row}=item;
+    if(action==='advance') {advance();return;}
+    if(action==='setup') {sheet.collapse();paintIsland();onboarding();return;}
+    if(action==='expand') {showIsland();return;}
+    if(action==='all' || action==='todo') {showIsland(action);return;}
+    if(action==='collapse') sheet.collapse();
+    if(action==='back') sheet.detail='';
+    if(action==='prev' || action==='next') sheet.page+=action==='next'?1:-1;
+    if(row) {
+      // Re-read before a click, including changes that landed between polls.
+      refresh();
+      const latest=current.all.find(r=>r.id===row.id);
+      if(!latest || row.token!==BellIsland.token(latest)) return;
+      if(action==='visit') {
+        if(demo || !latest.route) sheet.detail=row.id;
+        else {
+          sheet.collapse();
+          paintIsland();
+          focusRow(latest);
+        }
+      } else if(action==='finish' && demo && latest.state==='wait') {
+        sheet.detail='';
+        if(row.id==='check') step=2;
+        else demoResolved.add(row.id);
+        refresh();
+      } else if(action==='restore' && latest.muted) {
+        inbox.restore(latest);
+        refresh();
+      } else if((action==='snooze' || action==='dismiss') && BellIsland.pending(latest)) {
+        inbox.mute(latest,Date.now(),action==='snooze');
+        refresh();
+      }
+    }
+    paintIsland();
+    scheduleIsland();
+  }
   let routes={}, routesFor, lastSweep=0;
   const aliases=new Map();
   function requestFocus(sender) {
     const key=ObjC.unwrap(sender.representedObject);
-    const row=current.all.find(r=>r.id===key);
+    focusRow(current.all.find(r=>r.id===key));
+  }
+  function focusRow(row) {
     if(!row || demo || logs.length || testing) return;
+    const key=row.id;
     try {
       if(helper(['focus',key]).opened) {
         warning=routes[key]?.type==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
@@ -182,7 +261,7 @@ function run(argv) {
     const prefix = demo ? '演示 ' : '';
     const mode = demo ? '演示模式' : logs.length ? '所选日志' : '本地信号';
     const title = (prefix+view.title).trim();
-    const stamp = JSON.stringify([mode,step,alerts,warning,view.summary,view.note,
+    const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,
       view.all.map(r=>[r.id,r.name,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
@@ -234,6 +313,10 @@ function run(argv) {
       more.submenu=all;
     }
     m.addItem($.NSMenuItem.separatorItem);
+    if (!logs.length) {
+      if(islandMode) entry(m,'展开顶部通知','showIsland:','rectangle.topthird.inset.filled');
+      if(!demo) entry(m,islandMode?'改用系统通知':'改用顶部通知','islandMode:','bell');
+    }
     if (demo) entry(m,BellMenu.demoButtons[step],'advance:','forward.end');
     else {
       if (!logs.length) entry(m,alerts?'关闭桌面提醒':'开启桌面提醒','toggleAlerts:',alerts?'bell.slash':'bell');
@@ -271,7 +354,11 @@ function run(argv) {
     const now = demo ? BellMenu.demoTime : Date.now();
     let feed;
     try {
-      if (demo) feed = BellMenu.example(step);
+      if (demo) {
+        feed=BellMenu.example(step);
+        for(const s of feed.sessions) if(demoResolved.has(s.id))
+          s.events.push({kind:'PostToolUse',ts:now,tool:'build'});
+      }
       else if (logs.length) {
         feed=BellMenu.combineLogs(logs.map(reader=>{
           try { return reader(); }
@@ -283,7 +370,8 @@ function run(argv) {
       feed = {sessions:[],note:'读取失败 · 请检查信号文件权限与格式'};
       inbox = new AgentBell.Inbox();
     }
-    current = BellMenu.snapshot(feed,now,inbox);
+    current = BellMenu.snapshot(feed,now,inbox,Date.now());
+    current.step=step;
     if(!demo && !testing && !logs.length && node) {
       if(feed!==routesFor || now-lastSweep>=60000) {
         try {routes=helper(['targets']);}
@@ -297,10 +385,21 @@ function run(argv) {
         row.route=target?.type||'';
       }
     }
-    if (!demo && !logs.length && alerts && current.added.length) notify();
+    if(hasIsland()) {
+      if(sheet.update(current,alerts||demo,Date.now())) {
+        if(testing && !demo) islandNotices++;
+        scheduleIsland();
+      }
+      paintIsland();
+    }
+    if (!hasIsland() && !demo && !logs.length && alerts && current.added.length) notify();
     draw(current,now);
   }
   function switchSource(useDemo, paths = []) {
+    hideIsland();
+    if(useDemo) { savedMode=islandMode; islandMode=true; }
+    else if(demo) islandMode=savedMode;
+    demoResolved.clear();
     demo = useDemo;
     logs = paths.map((file,i)=>{
       const filename = file.split('/').pop();
@@ -312,6 +411,7 @@ function run(argv) {
     warning = '';
     inbox = new AgentBell.Inbox();
     refresh();
+    if(demo) showIsland('todo');
   }
   function choose() {
     const panel = $.NSOpenPanel.openPanel;
@@ -341,12 +441,18 @@ function run(argv) {
   }
   function advance() {
     step = (step+1) % BellMenu.demoButtons.length;
-    if (!step) inbox = new AgentBell.Inbox();
+    if (!step) {
+      inbox = new AgentBell.Inbox();
+      demoResolved.clear();
+    }
+    sheet.detail='';
     refresh();
+    if(!step || step===1) showIsland('todo');
   }
   function quit() {
     // stop() takes effect after AppKit receives the next event. Wake the run
     // loop even if the user does not move the mouse after choosing Quit.
+    hideIsland();
     didQuit = true;
     app.stop(null);
     const wake = $.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
@@ -363,7 +469,24 @@ function run(argv) {
         ticks++;
         if (testing && testQuit) {
           item.menu.performActionForItemAtIndex(item.menu.indexOfItemWithTitle('退出 AgentBell'));
-        } else if (!demo) refresh();
+        } else refresh();
+      }),
+      'mouseEntered:':method(function(){hoverIsland(true);}),
+      'mouseExited:':method(function(){hoverIsland(false);}),
+      'islandTick:':method(function(){
+        islandTimer=null;
+        if(!hasIsland()) return;
+        sheet.tick(Date.now());
+        paintIsland();
+        scheduleIsland();
+      }),
+      'islandAction:':method(actOnIsland),
+      'showIsland:':method(function(){showIsland();}),
+      'islandMode:':method(function(){
+        hideIsland();
+        islandMode=!islandMode;
+        warning='';
+        refresh();
       }),
       'snooze:':method(function(sender){mute(sender,true);}),
       'dismiss:':method(function(sender){mute(sender,false);}),
@@ -405,6 +528,13 @@ function run(argv) {
       picker.selectItemAtIndex(3);
       assert(ObjC.unwrap(picker.titleOfSelectedItem)==='Antigravity','host selection');
     }
+    const find=(action,id)=>[...island.buttons.values()].find(b=>
+      b.action===action && (!id || b.row?.id===id))?.button;
+    const press=(action,id)=>{
+      const b=find(action,id);
+      assert(b,'missing panel action '+action);
+      b.performClick(null);
+    };
     if(timing) {
       // Use the production timer, scratch file and real status button. Do not post a system alert.
       alerts=true;
@@ -416,14 +546,47 @@ function run(argv) {
         const elapsed=Date.now()-start;
         assert(elapsed<=5000 && current.title===expected &&
           ObjC.unwrap(item.button.title).trim()===expected,'production timer '+kind);
+        assert(expected ? sheet.open && find('visit') : !sheet.open,'panel transition '+kind);
         return elapsed;
       }
       const shown=measure('PermissionPrompt','1'), cleared=measure('PostToolUse','');
-      assert(simulatedAlerts===1,'one simulated alert');
+      assert(islandNotices===1 && simulatedAlerts===0 && !sheet.open && find('expand'),'one panel alert retracted');
       return 'PASS synthetic input · native 3 s timer · visible '+shown+' ms · retracted '+cleared+' ms';
     }
     click('试用模拟会话');
     assert(current.title==='3' && current.rows.length===6,'demo scenes');
+    assert(island.panel.visible && !island.panel.keyWindow,'nonactivating demo panel');
+    press('all');
+    assert(sheet.tab==='all' && find('visit','5'),'all six sessions');
+    press('todo');
+    press('visit','0');
+    assert(sheet.detail==='0','demo focus stays in preview');
+    press('finish');
+    assert(!sheet.open && current.counts.wait===0,'auto collapse on last resolution');
+    press('expand');
+    assert(sheet.tab==='all','nothing left to review');
+    press('advance');
+    assert(current.counts.wait===1 && sheet.open,'demo new prompt');
+    press('snooze','check');
+    assert(!sheet.open && current.all.find(r=>r.id==='check').muted,'snoozed');
+    press('expand');
+    press('restore','check');
+    press('todo');
+    press('dismiss','check');
+    assert(!sheet.open && current.counts.wait===1,'dismiss only hides');
+    press('expand');
+    press('advance');
+    press('advance');
+    press('advance');
+    assert(step===0 && current.title==='3','reset demo');
+    press('collapse');
+    assert(!sheet.open,'manual collapse');
+    target.mouseEntered(null);
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.35));
+    assert(sheet.open && find('snooze'),'hover opens without a click');
+    target.mouseExited(null);
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.85));
+    assert(!sheet.open && find('expand'),'pointer exit collapses');
     click('模拟新授权请求');
     assert(current.title==='4','new request');
     click('模拟工具返回');
@@ -439,7 +602,7 @@ function run(argv) {
     assert(current.counts.busy===1 && simulatedAlerts===0,'resolved');
     signal('PermissionPrompt');
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.45));
-    assert(ticks>0 && simulatedAlerts===1 && current.title==='1','poll and deduplicate');
+    assert(ticks>0 && islandNotices===1 && simulatedAlerts===0 && current.title==='1','poll and deduplicate');
     assert(ObjC.unwrap(item.button.title).trim()==='1','actual status button count');
     assert(item.menu.itemAtIndex(3).submenu.numberOfItems>=3,'session details');
     const sub=item.menu.itemAtIndex(3).submenu;
@@ -448,27 +611,46 @@ function run(argv) {
     signal('Stop','中'.repeat(720000)+'\n');
     click('立即刷新');
     assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');
+    click('改用系统通知');
+    assert(!island.panel.visible,'hide island');
+    signal('UserPromptSubmit');
+    signal('PermissionPrompt');
+    click('立即刷新');
+    click('立即刷新');
+    assert(simulatedAlerts===1 && islandNotices===1,'one system banner only');
+    click('改用顶部通知');
+    assert(island.panel.visible && !sheet.open,'mode switch does not replay');
+    click('展开顶部通知');
+    const old=find('dismiss');
+    signal('PostToolUse');
+    signal('UserPromptSubmit');
+    signal('PermissionPrompt');
+    old.performClick(null);
+    assert(current.title==='1' && !current.rows[0].muted,'stale click rejected');
     click('关闭桌面提醒');
     assert(!alerts,'toggle off');
     const log = JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'task_started'}});
     assert($(log).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary rollout');
     click('选择 Codex 日志…');
+    assert(!island.panel.visible,'log import hides island');
     assert(current.counts.busy===1 && current.rows[0].name==='日志 1','rollout selection');
     assert(Number(item.menu.indexOfItemWithTitle('开启桌面提醒'))===-1,'progress-only mode');
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · menu actions, timer, hook feed, dedup, bounded UTF-8, rollout import, simulated notification, Quit';
+    return 'PASS AgentBell macOS · panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, Quit';
   }
   try {
     refresh();
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
       testing && !timing ? 0.1 : 3,target,'tick:',null,true);
     if (testing) return selfTest();
+    if(demo) showIsland('todo');
     if(!demo) onboarding(true);
     app.run;
   } finally {
     if (timer) timer.invalidate;
+    hideIsland();
     bar.removeStatusItem(item);
     if (testing) $.NSFileManager.defaultManager.removeItemAtPathError(scratch,null);
   }

@@ -54,7 +54,7 @@ const BellMenu = ((engine, examples) => {
     return {sessions,note:''};
   }
 
-  function snapshot(feed, now, inbox) {
+  function snapshot(feed, now, inbox, reminderTime=now) {
     const rows=[];
     for (const {id,name,events,source} of feed.sessions) {
       const x=engine.classify(events,now);
@@ -65,8 +65,11 @@ const BellMenu = ((engine, examples) => {
     rows.sort(engine.compare);
     const counts={wait:0,verify:0,failed:0,busy:0,done:0,unknown:0};
     for (const row of rows) counts[row.state]++;
-    const added=inbox.update(rows,now);
-    for(const r of rows) r.muted=inbox.status(r,now);
+    const added=inbox.update(rows,reminderTime);
+    for(const r of rows) {
+      r.muted=inbox.status(r,reminderTime);
+      r.reminder=inbox.hasReminder(r);
+    }
     const needs=rows.filter(r=>engine.attention.includes(r.state) && !r.muted);
     const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
     const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') : '近 24 小时暂无信号';

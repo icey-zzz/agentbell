@@ -1,26 +1,35 @@
 # AgentBell
 
-**Find the coding agent waiting for you.** One macOS menu brings together local Codex, Claude Code, Gemini CLI and Antigravity sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
+**Find the coding agent waiting for you.** A small panel at the top of your Mac brings together local Codex, Claude Code, Gemini CLI and Antigravity sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-![AgentBell dashboard with six synthetic sessions across four hosts](docs/dashboard.png)
+![AgentBell top panel showing a simulated Claude Code permission prompt](docs/island.png)
 
 ## Quick start
 
-For all four hosts, use **Code → Download ZIP** on the **main** branch and extract the entire folder. The older alpha.4 release covers Codex and Claude Code. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
+For the v0.5 alpha with the top panel, use **Code → Download ZIP** on the **main** branch and extract the entire folder. The older alpha.4 release covers Codex and Claude Code. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
 
 | Try it | What to open |
 | --- | --- |
 | Any desktop browser | Open the extracted [index.html](index.html) locally. Select **模拟新提醒** and follow **查看会话** to the newly flagged session. |
-| macOS menu bar | Run the command below in the extracted folder. Keep the terminal open. |
+| macOS top panel | Double-click [Demo.command](Demo.command) or run the command below. Keep the terminal open. Choose **退出 AgentBell** in the menu bar to quit. |
 | Live monitoring | Use Node.js 22+ and follow [Connect your agents](#connect-your-agents). |
 
 ```sh
 ./AgentBell.command --demo
 ```
 
-Look for **演示 3**. The three items include a human prompt, a possible request and a failure. Simulate an incoming prompt, a tool result and a turn ending. The count should go from 3 to 4, then back to 3. Demo mode uses fixtures and sends no desktop alerts.
+Try **模拟新授权请求** in the panel. The waiting count goes from one to two. Choose **模拟定位** and **模拟已处理** on a request. The remaining card stays visible. The menu bar starts at **演示 3** because it also counts one unverified request and one failure. The demo uses synthetic signals and never opens a real session or posts a system notification.
+
+## Top panel
+
+- Hover over or click the compact bar below the main display’s menu bar. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
+- A new prompt opens the panel without taking keyboard focus. It folds after seven seconds unattended, or after the pointer leaves. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
+- **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
+- Automatic cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. These choices last for the current run. The panel and system banners never fire together.
+
+![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
 
 ## Supported agents
 
@@ -59,12 +68,12 @@ User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
 
 | Signal | Status and response |
 | --- | --- |
-| Claude Code permission or interaction notification, or Gemini CLI `ToolPermission` | Waiting for input. Default desktop alert in the Mac local feed. |
+| Claude Code permission or interaction notification, or Gemini CLI `ToolPermission` | Waiting for input. The top panel opens by default for new prompts. |
 | Permission request alone, ambiguous result, or prompt older than two minutes | Needs verification. Automatic review may have handled it. No automatic alert. |
 | Explicit tool or turn failure | Inspect the original session. A later successful tool can clear the tool failure. |
 | Recent work, turn end, incomplete evidence | Running, ended or unknown. An ended turn does not prove success. |
 
-The badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Switching sources turns off desktop alerts. Snooze, ignore and ad hoc aliases are local to the running view.
+The menu bar badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Switching sources turns off desktop alerts. Snooze, ignore and ad hoc aliases are local to the running view.
 
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.

@@ -19,4 +19,4 @@ if [ -z "$node_bin" ]; then
     if [ -x "$bin" ]; then node_bin=$bin; break; fi
   done
 fi
-cat engine.js cases.js menu-model.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}" "$node_bin"
+cat engine.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}" "$node_bin"
