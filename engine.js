@@ -10,10 +10,23 @@ const AgentBell = (() => {
     Stop: '主任务停止输出', Interrupt: '本轮被中断', SessionEnd: '会话已关闭',
     PermissionPrompt: '已出现授权提示', InputPrompt: '已出现交互提示', ElicitationResult:'交互已回应',
     StopFailure:'本轮执行失败', PostToolUseFailure:'工具执行失败',
+    SessionStart:'会话已打开', PreCompress:'开始压缩上下文', PreInvocation:'模型开始处理',
+    PostInvocation:'模型返回，等待后续步骤', BackgroundWork:'仍有后台任务',
     task_started: '本轮开始', task_complete: '本轮结束', turn_aborted: '本轮中断',
     item_completed: '记录新进度', token_count: '用量更新'
   };
-  const hooks = Object.keys(labels).filter(k => /^[A-Z]/.test(k) && !['PermissionPrompt','InputPrompt','ElicitationResult','StopFailure','PostToolUseFailure'].includes(k));
+  const hooks = ['UserPromptSubmit','PreToolUse','PermissionRequest','PostToolUse',
+    'PreCompact','PostCompact','SubagentStart','SubagentStop','Stop','Interrupt','SessionEnd'];
+  // Only these normalized events may be emitted by each host, even when importing files.
+  const providers = {
+    codex:{name:'Codex',mark:'⌘',events:hooks},
+    claude:{name:'Claude Code',mark:'✳',events:[...hooks,'PermissionPrompt','InputPrompt',
+      'ElicitationResult','StopFailure','PostToolUseFailure']},
+    gemini:{name:'Gemini CLI',mark:'✦',events:['SessionStart','SessionEnd','UserPromptSubmit',
+      'PreToolUse','PostToolUse','PostToolUseFailure','PermissionPrompt','PreCompress','Stop']},
+    antigravity:{name:'Antigravity',mark:'△',events:['SessionStart','PreInvocation','PostInvocation',
+      'PreToolUse','PostToolUse','PostToolUseFailure','BackgroundWork','Stop','StopFailure','Interrupt']}
+  };
   const finished = ['Stop', 'Interrupt', 'SessionEnd', 'task_complete', 'turn_aborted'];
   const maxAge = 120000;
   // A public display name must be provided explicitly, never inferred from cwd.
@@ -36,8 +49,8 @@ const AgentBell = (() => {
       }
       let e, key;
       if (row?.agentbell === 1 && hooks.includes(row.kind) ||
-          row?.agentbell === 2 && ['codex','claude'].includes(row.source) &&
-          (hooks.includes(row.kind) || row.source==='claude' && /^[A-Z]/.test(row.kind) && Object.hasOwn(labels,row.kind))) {
+          row?.agentbell === 2 && typeof row.source==='string' && Object.hasOwn(providers,row.source) &&
+          providers[row.source].events.includes(row.kind)) {
         if (typeof row.session !== 'string' || !/^[0-9a-f]{12}$/.test(row.session)) { skipped++; continue; }
         const id = v => typeof v === 'string' && /^[a-f0-9]{12}$/.test(v) ? v : '';
         const source = row.agentbell===1 ? 'codex' : row.source;
@@ -84,14 +97,17 @@ const AgentBell = (() => {
     }
     function settle(e,input) {
       const matches=candidates(e,input);
+      const unknownTool=e.source==='gemini' && !matches[0]?.tool;
       const competing=!input && matches.length===1 && !matches[0].call && !matches[0].request &&
-        [...calls.values()].filter(name=>!e.tool || name===e.tool).length>1;
+        [...calls.values()].filter(name=>!e.tool || unknownTool || name===e.tool).length>1;
       if(matches.length===1 && !competing) pending.splice(pending.indexOf(matches[0]),1);
       else for(const p of matches) p.uncertain=true;
     }
     function request(e) {
       const input=e.kind==='InputPrompt';
       const prompt=e.kind!=='PermissionRequest';
+      // Gemini CLI can omit both identifiers on a permission notification.
+      if(e.source==='gemini' && !e.tool && calls.size===1) e={...e,tool:calls.values().next().value};
       const options=candidates(e,input);
       if(!prompt && !e.call && e.tool) {
         const same=[...calls].filter(([,name])=>name===e.tool);
@@ -116,7 +132,7 @@ const AgentBell = (() => {
       const k=e.kind;
       if(!Object.hasOwn(labels,k)) continue;
       const child=k==='SubagentStart'||k==='SubagentStop';
-      if(k==='UserPromptSubmit'||k==='task_started') {
+      if(k==='UserPromptSubmit'||k==='task_started'||k==='SessionStart'||(k==='PreInvocation' && end)) {
         if(e.turn && finishedTurns.has(e.turn)) continue;
         if(turn && turn!==e.turn) finishedTurns.add(turn);
         turn=e.turn||'';
@@ -133,13 +149,20 @@ const AgentBell = (() => {
       }
       if(k==='SubagentStart') children.add(e.agent||'?');
       if(k==='SubagentStop') children.delete(e.agent||'?');
-      if(k==='PreToolUse' && e.call) calls.set(e.call,e.tool);
+      if(k==='PreToolUse') {
+        if(e.call) calls.set(e.call,e.tool);
+        else if(e.source==='gemini') calls.set(Symbol(),e.tool);
+      }
       if(k==='PreCompact') compacting=true;
       if(k==='PostCompact') compacting=false;
       if(['PermissionRequest','PermissionPrompt','InputPrompt'].includes(k)) request(e);
       if(k==='PostToolUse' || k==='PostToolUseFailure') {
         settle(e,false);
         if(e.call) calls.delete(e.call);
+        else if(e.source==='gemini') {
+          const call=[...calls].find(([key,name])=>typeof key==='symbol' && name===e.tool);
+          if(call) calls.delete(call[0]);
+        }
         failure=k==='PostToolUseFailure'?e:null;
       }
       if(k==='ElicitationResult') settle(e,true);
@@ -162,7 +185,7 @@ const AgentBell = (() => {
     if(open.length) {
       const active=explicit.length?explicit:open;
       const reason=explicit.length ? (explicit[0].input?'有交互提示，等待你回应':'已出现授权提示，请回到会话确认') :
-        open.some(p=>p.uncertain)?'多次同名调用，暂时无法确认哪一项已处理':
+        open.some(p=>p.uncertain)?'并行或同名调用，暂时无法确认哪一项已处理':
         open.some(p=>p.prompt)?'提示已超过两分钟，尚未看到明确结果':'曾发起授权请求，可能已由系统处理';
       return {...result(explicit.length?'wait':'verify',reason,Math.min(...active.map(p=>p.ts))),
         requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
@@ -171,6 +194,7 @@ const AgentBell = (() => {
       requests:[JSON.stringify([turn,failure.kind,failure.ts,failure.call])]};
     if(end && !children.size && !compacting) return result('done','本轮已结束，结果请回原窗口查看');
     if(now-last.ts>maxAge) return result('unknown','超过 2 分钟没有确认状态的新证据');
+    if(last.kind==='SessionStart') return result('unknown','会话已打开，等待任务信号');
     if(compacting) return result('busy','正在压缩上下文');
     if(children.size) return result('busy','仍有 '+children.size+' 个子任务未结束');
     if(last.kind==='SubagentStop' && !started) return result('unknown','子任务已结束，主任务状态未知');
@@ -234,6 +258,6 @@ const AgentBell = (() => {
       return [...added];
     }
   }
-  return {parse,classify,baseline,labels,hooks,maxAge,validLabel,Inbox,day,attention,priority,compare};
+  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

@@ -3,10 +3,11 @@ const os=require('node:os');
 const path=require('node:path');
 const fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
+const {providers}=require('./engine.js');
 const {hash,displayName}=require('./adapters.cjs');
 const root=path.join(os.homedir(),'.agentbell');
 const day=86400000;
-const keyPattern=/^(codex|claude):[a-f0-9]{12}$/;
+const keyPattern=new RegExp('^('+Object.keys(providers).join('|')+'):[a-f0-9]{12}$');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const handle=/^term_[A-Za-z0-9_-]{1,128}$/;
 const file=(dir,id)=>path.join(root,dir,id+'.json');
@@ -40,6 +41,8 @@ function readPrivate(p) {
 
 // Never remember a command, whole workspace path or arbitrary URL.
 function destination(input,source,env) {
+  // Never route a desktop conversation to the terminal that launched the IDE.
+  if (source==='antigravity' && !/(?:^|\/)antigravity-cli\/brain\//.test(input.transcriptPath||'')) return null;
   if (env.ORCA_TERMINAL_HANDLE || env.ORCA_PANE_KEY || env.ORCA_WORKSPACE_ID)
     return handle.test(env.ORCA_TERMINAL_HANDLE) ? {type:'orca',id:env.ORCA_TERMINAL_HANDLE} : null;
   if (env.TMUX || env.STY || env.SSH_CONNECTION) return null;

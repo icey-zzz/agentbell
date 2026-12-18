@@ -22,7 +22,7 @@ function home(t) {
   const change=args=>cli([...args,'--apply',cli(args).token]);
   return {dir,env,run,cli,change};
 }
-for (const source of Object.keys(adapters)) {
+for (const source of ['codex','claude']) {
   test(source+' installation preserves third party hooks, rejects stale previews and restores exact bytes',t=>{
     const {dir,cli,change,run}=home(t);
     const sub=source==='codex'?'.codex':'.claude';
@@ -213,7 +213,7 @@ test('Cross-agent demo includes the six states in product order',()=>{
   const menu=require('./menu-model.js');
   const rows=menu.snapshot(menu.example(0),menu.demoTime,new Inbox()).all;
   assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','done','unknown']);
-  assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(['claude','codex']));
+  assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(Object.keys(adapters)));
 });
 test('Concurrent unprivileged return cannot dismiss an earlier same-tool permission',()=>{
   const events=[event('PreToolUse',-30,{tool:'a',call:'1'}),event('PermissionRequest',-25,{tool:'a'}),
@@ -285,4 +285,196 @@ test('Labels and routing data never leak into v2 signals',t=>{
   assert.deepEqual(cli(['targets'])[key],{label:'Custom',type:'orca'});
   run('hook.cjs',['--source','claude'],JSON.stringify({...input,hook_event_name:'SessionEnd'}));
   assert.deepEqual(cli(['targets']),{});
+});
+
+const gem=(name,extra={})=>project({session_id:'same',hook_event_name:name,...extra},base,'gemini');
+const ag=(name,extra={})=>project({conversationId:'same',hookEventName:name,...extra},base,'antigravity');
+test('Gemini CLI alerts only on ToolPermission and keeps unresolved cancellations for verification',()=>{
+  const box=new Inbox(), events=[gem('SessionStart')];
+  assert.equal(state(events).state,'unknown');
+  events.push(gem('BeforeAgent'),gem('PreCompress'),gem('BeforeTool',{tool_name:'write_file'}));
+  box.update([session(events)],base);
+  assert.equal(gem('Notification',{notification_type:'idle',message:'ToolPermission'}),null);
+  assert.equal(gem('PermissionRequest'),null);
+  const prompt=gem('Notification',{notification_type:'ToolPermission'});
+  events.push(prompt,prompt);
+  assert.equal(state(events).state,'wait');
+  assert.deepEqual(box.update([session(events)],base),['a']);
+  assert.deepEqual(box.update([session(events)],base),[]);
+  assert.equal(state(events,120001).state,'verify');
+  assert.equal(state(events,86400001).state,'unknown');
+  for(const end of ['AfterAgent','SessionEnd','BeforeAgent'])
+    assert.ok(!state([...events,gem(end)]).pending);
+  events.push(gem('AfterTool',{tool_name:'write_file',tool_response:{}}));
+  assert.equal(state(events).state,'busy');
+  box.update([session(events)],base);
+  assert.equal(box.unread.size,0);
+  events.push(gem('AfterAgent'),gem('SessionEnd'),gem('SessionEnd'));
+  assert.equal(state(events).state,'done');
+});
+test('Gemini CLI does not dismiss on an unrelated result or guess among concurrent calls',()=>{
+  const start=tool_name=>gem('BeforeTool',{tool_name});
+  const end=tool_name=>gem('AfterTool',{tool_name});
+  const ask=gem('Notification',{notification_type:'ToolPermission'});
+  const events=[start('edit'),ask,start('read'),end('read')];
+  assert.equal(state(events).state,'wait');
+  assert.equal(state([...events,end('edit')]).state,'busy');
+  assert.equal(state([start('edit'),start('edit'),ask,end('edit')]).state,'verify');
+  assert.equal(state([start('edit'),start('read'),ask,end('read')]).state,'verify');
+  assert.equal(state([ask,gem('AfterTool',{tool_response:{error:'denied'}})]).state,'failed');
+});
+test('Antigravity model calls and background tasks cannot complete a turn or trigger a prompt',()=>{
+  const events=[ag('SessionStart'),ag('PreInvocation'),ag('PostInvocation')];
+  assert.equal(state(events).state,'busy');
+  const toolCall={name:'ask_question',id:'private-call',args:{questions:['secret']}};
+  events.push(ag('PreToolUse',{toolCall}),ag('PostToolUse',{toolCall,result:'secret'}));
+  assert.equal(events[3].call,events[4].call);
+  assert.equal(state(events).state,'busy');
+  assert.equal(ag('PermissionPrompt'),null);
+  assert.equal(ag('Stop'),null);
+  events.push(ag('Stop',{fullyIdle:false}));
+  assert.equal(state(events).state,'busy');
+  events.push(ag('Stop',{fullyIdle:true}),ag('PostInvocation'));
+  assert.equal(state(events).state,'done');
+  events.push(ag('PreInvocation'));
+  assert.equal(state(events).state,'busy');
+  events.push(ag('PostToolUse',{toolCall,error:'secret'}));
+  assert.equal(state(events).state,'failed');
+  events.push(ag('PostToolUse',{toolCall,error:''}));
+  assert.equal(state(events).state,'busy');
+  events.push(ag('Stop',{terminationReason:'ERROR',fullyIdle:true}));
+  assert.equal(state(events).state,'failed');
+  events.push(ag('PreInvocation'),ag('Stop',{fullyIdle:true,terminationReason:'USER_CANCELED'}));
+  assert.equal(state(events).state,'done');
+  assert.equal(events.at(-1).kind,'Interrupt');
+  assert.doesNotMatch(JSON.stringify(events),/ask_question|secret|private-call/);
+});
+test('All four providers and an Antigravity child remain separate, with source-specific allowlists',()=>{
+  const input={session_id:'same',hook_event_name:'UserPromptSubmit'};
+  const entries=[project(input,base),project(input,base,'claude'),gem('BeforeAgent'),ag('PreInvocation'),
+    ag('Stop',{fullyIdle:true,rootConversationId:'same',conversationId:'child'})];
+  const bad=[{...entries[3],kind:'PermissionPrompt'},{...entries[2],kind:'PermissionRequest'},
+    {...entries[3],source:['claude']},{...entries[2],kind:'InputPrompt'}];
+  assert.equal(project(input,base,'antigravity'),null);
+  assert.equal(project({conversationId:'a',hookEventName:'PreInvocation'},base,'gemini'),null);
+  const {groups}=parse([...entries,...bad].map(e=>JSON.stringify(e)).join('\n'));
+  assert.equal(groups.size,5);
+  assert.deepEqual([...groups.values()].map(e=>state(e).state),['busy','busy','busy','busy','done']);
+});
+for(const source of ['gemini','antigravity']) {
+  const native=source==='antigravity';
+  const file=native?'.gemini/config/hooks.json':'.gemini/settings.json';
+  const setup=['setup','--source',source], undo=['uninstall','--source',source];
+  test(source+' installs passive hooks, preserves other handlers and restores original bytes',t=>{
+    const {dir,env,cli,change,run}=home(t);
+    const target=path.join(dir,file);
+    const group={matcher:'.*',hooks:[{type:'command',command:'orca-existing'}]};
+    const existing=native?{formatter:{enabled:false,PostToolUse:[group],Stop:[{command:'echo ok'}]}}:
+      {hooksConfig:{disabled:['legacy']},hooks:{BeforeTool:[group]},theme:'local'};
+    const raw=JSON.stringify(existing);
+    fs.mkdirSync(path.dirname(target),{recursive:true});
+    fs.writeFileSync(target,raw);
+    const preview=cli(setup);
+    assert.match(preview.summary,/hook\.cjs/);
+    assert.doesNotMatch(preview.summary,/orca-existing/);
+    assert.equal(fs.readFileSync(target,'utf8'),raw);
+    fs.appendFileSync(target,'\n');
+    cli([...setup,'--apply',preview.token],false);
+    change(setup);
+    assert.equal(cli(setup).changed,false);
+    const data=JSON.parse(fs.readFileSync(target,'utf8'));
+    if(native) assert.deepEqual(data.formatter,existing.formatter);
+    else assert.deepEqual(data.hooks.BeforeTool[0],group);
+    const hooks=native?data.agentbell:data.hooks;
+    assert.deepEqual(Object.keys(hooks).sort(),[...adapters[source].hooks].sort());
+    const handler=native?hooks.SessionStart[0]:hooks.SessionStart[0].hooks[0];
+    assert.equal(handler.timeout,native?3:3000);
+    if(native) assert.deepEqual(hooks.PreToolUse,[{matcher:'*',hooks:[handler]}]);
+    const doctor=()=>cli(['doctor','--source',source])[0];
+    assert.ok(doctor().active && doctor().orca && !doctor().last);
+    const fields=native?{hookEventName:'SessionStart',conversationId:'sensitive'}:
+      {hook_event_name:'SessionStart',session_id:'sensitive'};
+    const input=JSON.stringify({...fields,lastUserInput:'sensitive',cwd:'/sensitive',details:{command:'sensitive'}});
+    const result=spawnSync('/bin/sh',['-c',handler.command],{env,input,encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),{});
+    assert.equal(result.stderr,'');
+    assert.ok(doctor().last);
+    const feed=fs.readFileSync(path.join(dir,'.agentbell/signals.jsonl'),'utf8');
+    assert.doesNotMatch(feed,/sensitive/);
+    const key=source+':'+JSON.parse(feed).session;
+    assert.deepEqual(cli(['targets'])[key],{label:'',type:''});
+    assert.deepEqual(JSON.parse(run('hook.cjs',['--source',source],'{')),{});
+    assert.match(doctor().state,/异常/);
+    change(undo);
+    assert.equal(fs.readFileSync(target,'utf8'),raw+'\n');
+    assert.equal(cli(undo).changed,false);
+  });
+  test(source+' rejects invalid or manually managed hooks and removes only its own new file',t=>{
+    const {dir,cli,change,run}=home(t);
+    const target=path.join(dir,file);
+    change(setup);
+    change(undo);
+    assert.ok(!fs.existsSync(target));
+    for(const raw of ['{',native?'{"formatter":{"PreInvocation":1}}':'{"hooks":{"Notification":true}}',
+      run('hook.cjs',['--source',source,'--config'])]) {
+      fs.writeFileSync(target,raw);
+      cli(setup,false);
+      assert.equal(fs.readFileSync(target,'utf8'),raw);
+    }
+  });
+}
+test('Antigravity preserves name collisions and edited definitions, including disabled hooks',t=>{
+  const {dir,cli,change}=home(t);
+  const target=path.join(dir,'.gemini/config/hooks.json');
+  const setup=['setup','--source','antigravity'];
+  change(setup);
+  const data=JSON.parse(fs.readFileSync(target,'utf8'));
+  data.agentbell.enabled=false;
+  const raw=JSON.stringify(data);
+  fs.writeFileSync(target,raw);
+  assert.match(cli(['doctor','--source','antigravity'])[0].state,/禁用/);
+  cli(setup,false);
+  change(['uninstall','--source','antigravity']);
+  cli(setup,false);
+  assert.equal(fs.readFileSync(target,'utf8'),raw);
+});
+test('Google hosts share a parent directory but not a configuration, trust switch or return target',t=>{
+  const {dir,cli,change}=home(t);
+  change(['setup','--source','antigravity']);
+  const target=path.join(dir,'.gemini/settings.json');
+  fs.writeFileSync(target,'{"hooksConfig":{"enabled":false}}');
+  change(['setup','--source','gemini']);
+  assert.equal(JSON.parse(fs.readFileSync(target)).hooksConfig.enabled,false);
+  assert.match(cli(['doctor','--source','gemini'])[0].state,/已禁用/);
+  change(['uninstall','--source','gemini']);
+  assert.ok(cli(['doctor','--source','antigravity'])[0].active);
+  const {destination}=require('./private.cjs');
+  const env={ORCA_TERMINAL_HANDLE:'term_test'};
+  assert.equal(destination({},'gemini',env).type,'orca');
+  assert.equal(destination({transcriptPath:'/antigravity-ide/example'},'antigravity',env),null);
+  assert.equal(destination({transcriptPath:'/antigravity-cli/antigravity-ide/brain/example'},'antigravity',env),null);
+  assert.equal(destination({transcriptPath:'/antigravity-cli/brain/example'},'antigravity',env).type,'orca');
+});
+test('Antigravity native hook commands survive a full background cycle without capturing content',t=>{
+  const {dir,env,change}=home(t);
+  change(['setup','--source','antigravity']);
+  const {agentbell}=JSON.parse(fs.readFileSync(path.join(dir,'.gemini/config/hooks.json')));
+  const feed=path.join(dir,'.agentbell/signals.jsonl');
+  const toolCall={id:'private-id',name:'private-tool',args:{text:'private-text'}};
+  for(const [hookEventName,extra,expected] of [
+    ['SessionStart',{},'unknown'],['PreInvocation',{},'busy'],['PostInvocation',{},'busy'],
+    ['PreToolUse',{toolCall},'busy'],['PostToolUse',{toolCall,result:'private-result'},'busy'],
+    ['Stop',{fullyIdle:false},'busy'],['Stop',{fullyIdle:true},'done']
+  ]) {
+    const group=agentbell[hookEventName][0];
+    const command=group.hooks?.[0].command||group.command;
+    const input=JSON.stringify({conversationId:'private-session',hookEventName,lastUserInput:'private-prompt',...extra});
+    const result=spawnSync('/bin/sh',['-c',command],{env,input,encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),{});
+    const raw=fs.readFileSync(feed,'utf8');
+    assert.doesNotMatch(raw,/private-/);
+    assert.equal(classify([...parse(raw).groups.values()][0]).state,expected);
+  }
 });

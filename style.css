@@ -52,6 +52,8 @@ dialog{border:0;padding:0;width:min(500px,92vw);border-radius:19px;color:var(--f
 
 .provider{display:grid;place-items:center;width:43px;height:43px;border-radius:13px;flex-shrink:0;font-size:24px;font-weight:600}
 .provider.claude{color:#bd542c;background:#fff0e9;font-size:28px}
+.provider.gemini{color:#6645cb;background:#f0eaff}
+.provider.antigravity{color:#007968;background:#def6ef}
 .provider.codex{color:#2953c5;background:#e8efff}
 .caption small{font-variant-numeric:tabular-nums}
 .detail .event{display:grid;grid-template-columns:8px auto 1fr auto;align-items:center}

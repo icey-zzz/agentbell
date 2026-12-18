@@ -8,7 +8,7 @@
 
 ## 先用一分钟试试
 
-在 GitHub 的 **Releases** 下载 **AgentBell-v0.4.0-alpha.4.zip**，解压并保留完整目录。演示不需要安装依赖或配置 API Key。
+体验四个来源，请在 GitHub 的 **main** 分支选择 **Code → Download ZIP**，解压并保留完整目录。旧版 alpha.4 支持 Codex 和 Claude Code。演示不需要安装依赖或配置 API Key。
 
 - **浏览器**　双击解压后的 [index.html](index.html)。先筛选「执行异常」，再点「模拟新提醒」和「查看会话」，看板会定位到新请求。
 - **Mac 菜单栏**　在解压后的目录里运行以下命令，保留启动终端。通过菜单里的「退出 AgentBell」结束演示。
@@ -25,14 +25,16 @@
 | --- | --- | --- |
 | Codex | 本地授权请求、工具活动、轮次和子任务 | 请求可能已被自动处理，会显示「待核实」 |
 | Claude Code | 工具和子任务、明确的授权与交互提示、执行失败 | 宿主有时会等用户停止键入后才发送提示 |
+| [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | 工具授权提示、工具结果、上下文压缩和轮次 | 仅支持命令行。按 Esc 后可能没有取消事件 |
+| [Antigravity](https://antigravity.google/docs/hooks/)（实验性） | 模型和工具进度、后台任务、明确错误和结束 | 宿主缺少专门的审批事件，IDE 暂需手动定位 |
 
 Orca 和 iTerm2 用于定位终端。Codex 桌面端的会话链接仍为实验性功能。网页只能定位到看板里的对应行。AgentBell 不会代你审批或向终端输入命令。
 
 ## 接入日常环境
 
-1. 实时采集需要 Node.js 22 或更新版本。普通启动后在「接入与诊断」选择 Codex 或 Claude Code。菜单演示、手选日志和静态网页不需要 Node。
-2. 默认使用匿名编号。可以主动选择显示目录名。检查预览中的配置文件、命令路径和新增事件，确认后点「开始接入」。分别操作两次即可接入两个 Agent。已有 Orca Hook 会保留。
-3. 重新打开会话，按宿主提示检查并信任脚本。Codex CLI 可用 `/hooks`。提交一个日常任务后，返回「接入与诊断」核对最后收到事件的时间。同时配置多个已有通知工具可能产生重复系统弹窗。
+1. 实时采集需要 Node.js 22 或更新版本。普通启动后在「接入与诊断」从下拉框选择来源，点「预览配置」。菜单演示、手选日志和静态网页不需要 Node。
+2. 默认使用匿名编号。可以主动选择显示目录名。检查预览中的配置文件、命令路径和新增事件，确认后点「开始接入」。每个来源单独接入。已有 Orca Hook 会保留。
+3. 重新打开会话，按宿主提示检查并信任脚本。Codex 和 Gemini CLI 可用 `/hooks`，Antigravity IDE 可查看 **Customizations → Hooks**。提交一个日常任务后，返回「接入与诊断」核对最后收到事件的时间。同时配置多个已有通知工具可能产生重复系统弹窗。
 4. 在菜单中展开某一行查看原因和最近六条信号。可以设置本次运行的别名，或点「1 分钟后提醒」「本次忽略」。这些动作不改变原会话的授权结果。超过 12 行时可点「全部会话」。
 5. 在「接入与诊断」重新选择已接入的 Agent，可预览并卸载对应 Hook。新开会话后生效。手动改过或重复的配置需要自行核对。
 
@@ -42,20 +44,24 @@ Orca 和 iTerm2 用于定位终端。Codex 桌面端的会话链接仍为实验�
 node agentbell.cjs doctor
 node agentbell.cjs setup --source codex
 node agentbell.cjs setup --source claude --label "文档"
+node agentbell.cjs setup --source gemini
+node agentbell.cjs setup --source antigravity
 node agentbell.cjs uninstall --source claude
 ```
 
 默认只预览。确认后在原命令末尾追加 `--apply HASH`，把 HASH 换成当次预览输出的摘要。配置有变化时需要重新预览。可把 `--label 名称` 换成 `--project` 显示目录末级名称。可加 `--json` 获取结构化结果。
 
-目标是用户级的 `~/.codex/hooks.json` 和 `~/.claude/settings.json`，也支持相应的 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`。每次更新已存在的文件前先备份，校验原内容再原子替换。配置损坏、文件为软链接或并发改动时停止。移动安装目录或 Node 后请重新接入。
+Codex 和 Claude Code 默认写入 `~/.codex/hooks.json` 和 `~/.claude/settings.json`，支持 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`。Gemini CLI 使用 `~/.gemini/settings.json`。Antigravity 的 IDE、App 和 CLI 共用 `~/.gemini/config/hooks.json`，同名的 `agentbell` 配置会阻止安装。已停用的 Hook 会保持原设置。
 
-只想在单个项目中试用，可以运行 `node hook.cjs --config --source codex` 或替换为 `--source claude`，审阅后按各宿主规则手动合并。生成的命令包含本机绝对路径，请勿提交。避免同时启用手动和自动接入。
+每次更新已存在的文件前先备份，校验原内容再原子替换。配置损坏、文件为软链接或并发改动时停止。移动安装目录或 Node 后请重新接入。
+
+只想在单个项目中试用，可以运行 `node hook.cjs --config --source codex` 或把 `codex` 换成上面列出的其他来源，审阅后按各宿主规则手动合并。生成的命令包含本机绝对路径，请勿提交。避免同时启用手动和自动接入。
 
 ## 提醒规则
 
 | 状态 | 如何判断 |
 | --- | --- |
-| 等待处理 | Claude Code 已发送权限提示或交互对话框通知。菜单栏本地模式默认发通用提醒。 |
+| 等待处理 | Claude Code 发出权限或交互提示，或 Gemini CLI 发出 `ToolPermission`。菜单栏本地模式默认发通用提醒。 |
 | 待核实 | 仅收到请求、同名调用难以对应或明确提示已过两分钟。保留待办，不主动弹窗。 |
 | 执行异常 | 收到工具失败或本轮失败。后续工具成功可能解除工具异常。 |
 | 执行中 | 最近有执行证据，或已知子任务仍在运行。 |
@@ -66,6 +72,10 @@ node agentbell.cjs uninstall --source claude
 
 [Codex Hook](https://developers.openai.com/codex/hooks/) 目前可能在系统自动审批之前发出信号，[浏览器授权与部分交互式提问](https://github.com/openai/codex/issues/62039) 也可能没有对应事件。[Claude Code Hook](https://code.claude.com/docs/en/hooks) 会根据输入活动延后部分通知，普通空闲提示不会触发待办。
 
+在 Gemini CLI 0.74.1 上，按 Esc 取消授权时，我们没有立即收到处理结果。此时可以点「本次忽略」。提示超过两分钟会转为「待核实」，收到匹配的工具结果、新一轮开始或结束信号后会清除。Gemini 桌面应用不在本次接入范围内。
+
+Antigravity 按会话分别显示主任务和子任务。模型返回后仍可能继续调用工具。正常停止时若 `fullyIdle` 为 `false`，后台任务仍在运行。已验证 CLI 能加载配置，事件处理用模拟输入验证。只有能确认终端来源的 CLI 会话支持终端定位。
+
 ## 如何回到会话
 
 - **Orca** 优先使用明确的终端句柄，核对连接和目标后请求切换。终端尚未连接时可稍后重试。
@@ -75,7 +85,7 @@ node agentbell.cjs uninstall --source claude
 
 ## 网页与隐私
 
-网页中选 `~/.agentbell/signals.jsonl` 可看双 Agent 状态，手选普通 Codex 日志仅显示进度。支持文件句柄的浏览器可轮询，其他浏览器只读快照。网页通知需手动启用，只能回到看板内的会话详情。建议只在一处开启通知。每次最多选 8 个文件，每个文件仅读取末尾 2 MiB。截断、缺失和乱序都可能造成判断偏差。
+网页中选 `~/.agentbell/signals.jsonl` 可看四个来源的状态，手选普通 Codex 日志仅显示进度。支持文件句柄的浏览器可轮询，其他浏览器只读快照。网页通知需手动启用，只能回到看板内的会话详情。建议只在一处开启通知。每次最多选 8 个文件，每个文件仅读取末尾 2 MiB。截断、缺失和乱序都可能造成判断偏差。
 
 - 本地运行，不调用模型，不启动网络服务，不上传数据。采集脚本在内存中接收宿主 JSON，只保留允许的字段。
 - v2 信号包含来源、时间、事件、可信程度和标识摘要。兼容 v1，旧版标签仍可能显示。标识摘要可以关联，整个文件应当保密。

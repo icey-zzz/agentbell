@@ -35,6 +35,8 @@ function main(args) {
     else { process.stderr.write('Invalid AgentBell option.\n'); process.exitCode=1; return; }
   }
   if(print) {console.log(JSON.stringify(config(source,opts),null,2));return;}
+  // Both Google hosts use an empty JSON object for a passive hook response.
+  if(source==='gemini' || source==='antigravity') process.stdout.write('{}\n');
   try {
     const input=JSON.parse(fs.readFileSync(0,'utf8'));
     const event=project(input,Date.now(),source);

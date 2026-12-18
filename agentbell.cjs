@@ -43,11 +43,16 @@ function main(args) {
   }
   const change=plan(source,action,options);
   const {changed,added,removed}=change;
-  const command=change.desired.UserPromptSubmit?.[0].hooks[0].command;
+  const notes={
+    gemini:'仅适用于 Gemini CLI。按 Esc 后宿主可能不发送取消事件。',
+    antigravity:'全局配置由 IDE、App 和 CLI 共用。仅显示执行状态，不推测审批。'
+  };
   const summary=[adapters[source].name+' · '+change.p,
+    added.length?notes[source]:'',
+    added.length && !change.installed?'未检测到宿主，保存配置不会安装应用。':'',
     removed.length?'− '+removed.join(', '):'',
     added.length?'＋ '+added.join(', '):'',
-    added.length?command:'',
+    added.length?change.command:'',
     change.forget?'仅清理本地安装记录。原配置中已被编辑或重复的 Hook 保持不变。':
       changed?'仅变更上列 AgentBell Hook。已存在的配置会先备份。':'无需更改。',
     action==='uninstall' && change.meta && removed.length<Object.keys(change.owned).length?
@@ -58,7 +63,7 @@ function main(args) {
 if(require.main===module) {
   try {main(process.argv.slice(2));}
   catch {
-    console.error('操作未完成，请检查配置格式、权限、重复接入或预览后发生的变更。请重新预览。\nnode agentbell.cjs doctor | setup | uninstall --source codex|claude [--project | --label NAME] [--apply HASH]');
+    console.error('操作未完成，请检查配置格式、权限、重复接入或预览后发生的变更。请重新预览。\nnode agentbell.cjs doctor | setup | uninstall --source codex|claude|gemini|antigravity [--project | --label NAME] [--apply HASH]');
     process.exitCode=1;
   }
 }

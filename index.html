@@ -46,11 +46,11 @@
 </main>
 <dialog id="help"><div class="panelhead"><h2>接入自己的会话</h2><button id="close" aria-label="关闭">✕</button></div>
  <div class="copy">
- <h3>macOS 菜单栏</h3><p>双击同目录的 <code>AgentBell.command</code> 可以独立运行。点击「接入与诊断」，依次预览 Codex 和 Claude Code 配置。确认接入后，在宿主内审核 Hook，再打开新会话。</p>
+ <h3>macOS 菜单栏</h3><p>双击同目录的 <code>AgentBell.command</code> 可以独立运行。点击「接入与诊断」，选择 Codex、Claude Code、Gemini CLI 或 Antigravity 预览配置。确认接入后，在宿主内审核 Hook，再打开新会话。</p>
  <h3>直接看进度</h3>
  <p>选择一个或多个 Codex 会话文件（rollout-*.jsonl）。普通日志只显示轮次与进度，无法可靠识别授权请求。macOS 可在选择框里按 ⇧⌘G 前往 <code>~/.codex/sessions</code>，实际目录取决于本机配置。</p>
  <h3>接收授权和子任务信号</h3>
- <p>选择 <code>~/.agentbell/signals.jsonl</code>。Codex 请求可能自动处理，显示为待核实。Claude Code 的明确交互提示才会触发新提醒。</p>
+ <p>选择 <code>~/.agentbell/signals.jsonl</code>。Codex 请求可能自动处理，显示为待核实。Claude Code 的交互提示、Gemini CLI 的工具权限提示会触发新提醒。Antigravity 显示执行进度、异常和结束，不推测审批。</p>
  <h3>本地提醒</h3>
  <p>实时接入 Hook 文件后，新的待处理请求会显示在页内和标签标题上。可手动开启桌面提醒，点击后定位到看板里的对应会话。文件快照不会发提醒。浏览器可能限制本地文件通知或暂停后台刷新。</p>
  <h3>读取范围</h3><p>每次最多选 8 个文件，每个仅读末尾 2 MiB。支持文件句柄的浏览器约每 3 秒复查，其他浏览器显示一次性快照。截断、写入延迟或缺失事件可能影响判断。重置或关页后停止查看。</p>

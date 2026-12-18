@@ -74,11 +74,19 @@ function run(argv) {
     if(Number(task.terminationStatus)!==0) throw Error('Unavailable');
     return JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(bytes,$.NSUTF8StringEncoding)));
   }
-  function dialog(title,body,buttons=['知道了']) {
+  function hostPicker(hosts) {
+    const picker=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(0,0,270,28),false);
+    for(const h of hosts) picker.addItemWithTitle(AgentBell.providers[h.source].name);
+    const index=hosts.findIndex(h=>h.installed && !h.active && !h.error);
+    if(index>=0) picker.selectItemAtIndex(index);
+    return picker;
+  }
+  function dialog(title,body,buttons=['知道了'],accessory) {
     app.activateIgnoringOtherApps(true);
     const alert=$.NSAlert.alloc.init;
     alert.messageText=title;
     alert.informativeText=body;
+    if(accessory) alert.accessoryView=accessory;
     for(const label of buttons) alert.addButtonWithTitle(label);
     return Number(alert.runModal)-1000;
   }
@@ -91,14 +99,15 @@ function run(argv) {
     try {
       const hosts=helper(['doctor']);
       if(first && hosts.some(h=>h.active)) return;
-      const summary=hosts.map(h=>(h.source==='codex'?'Codex':'Claude Code')+'   ·   '+
+      const summary=hosts.map(h=>AgentBell.providers[h.source].name+'   ·   '+
         (h.installed?'已检测到':'未检测到')+'   ·   '+h.state+
         (h.last?'\n最近采集于 '+new Date(h.last).toLocaleString():'')).join('\n\n');
+      const picker=hostPicker(hosts);
       const choice=dialog('AgentBell   /   '+(first?'接入你的第一个 Agent':'接入与诊断'),
         summary+(hosts.some(h=>h.orca)?'\n\n✓ 已有 Orca 配置，会一并保留。':'')+
-        '\n\n选择一个来源预览设置。仅在确认后更改。',['关闭','Codex','Claude Code']);
-      if(choice<=0 || !hosts[choice-1]) return;
-      const host=hosts[choice-1];
+        '\n\n选择一个来源预览设置。仅在确认后更改。',['关闭','预览配置'],picker);
+      if(choice!==1) return;
+      const host=hosts[Number(picker.indexOfSelectedItem)];
       if(host.error) {dialog('无法读取配置','请检查 JSON 格式、目录和文件权限。');return;}
       const command=host.managed?'uninstall':'setup';
       const args=[command,'--source',host.source];
@@ -112,7 +121,7 @@ function run(argv) {
       if(dialog('确认配置差异',plan.summary,['取消',host.managed?'卸载 AgentBell Hook':'开始接入'])!==1) return;
       helper([...args,'--apply',plan.token]);
       dialog('设置已更新',host.managed?'已处理可匹配的 Hook。请核对手动编辑过的条目，并重新打开会话。':
-        '请重新打开会话，按宿主提示审核 Hook。Codex 可用 /hooks 检查信任状态。收到首条事件后回到「接入与诊断」核对。');
+        '请重新打开会话，按宿主提示审核 Hook。Codex 和 Gemini CLI 可用 /hooks 检查，Antigravity IDE 请查看 Customizations → Hooks。收到首条事件后回到「接入与诊断」核对。');
       refresh();
     } catch {
       dialog('接入未完成','请检查 Node、配置语法、手动接入或预览后的更改。可在终端执行 node agentbell.cjs doctor。');
@@ -150,7 +159,7 @@ function run(argv) {
         return;
       }
     } catch {}
-    dialog('无法安全定位','终端可能还没连接、已关闭或被复用。请稍后重试，或回到 '+(row.source==='claude'?'Claude Code':'Codex')+' 手动查看 '+row.name+'。');
+    dialog('无法安全定位','终端可能还没连接、已关闭或被复用。请稍后重试，或回到 '+AgentBell.providers[row.source].name+' 手动查看 '+row.name+'。');
   }
   function rename(sender) {
     const key=ObjC.unwrap(sender.representedObject);
@@ -189,7 +198,8 @@ function run(argv) {
     if (warning) entry(m,warning);
     if (view.rows.length) m.addItem($.NSMenuItem.separatorItem);
     function addSession(parent,r) {
-      const agent=r.source==='claude'?'✳ Claude Code':'⌘ Codex';
+      const provider=AgentBell.providers[r.source||'codex'];
+      const agent=provider.mark+' '+provider.name;
       const elapsed=BellMenu.age(r.ts,now);
       const label=[BellMenu.names[r.state],agent,r.name,elapsed].join('   ');
       const row=entry(parent,label,null,BellMenu.symbols[r.state]);
@@ -389,7 +399,11 @@ function run(argv) {
     assert(current.note.includes('等待接入'),'missing feed');
     if(node) {
       const probe=helper(['doctor']);
-      assert(probe.length===2 && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
+      assert(probe.length===Object.keys(AgentBell.providers).length && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
+      const picker=hostPicker(probe);
+      assert(Number(picker.numberOfItems)===4,'all hosts listed');
+      picker.selectItemAtIndex(3);
+      assert(ObjC.unwrap(picker.titleOfSelectedItem)==='Antigravity','host selection');
     }
     if(timing) {
       // Use the production timer, scratch file and real status button. Do not post a system alert.

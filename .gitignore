@@ -9,3 +9,6 @@
 .agentbell/
 .claude/settings*.json
 *.bak
+.gemini/settings.json
+.gemini/config/hooks.json
+.agents/hooks.json

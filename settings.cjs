@@ -11,6 +11,8 @@ function location(source) {
   const home=os.homedir();
   if(source==='codex') return path.join(process.env.CODEX_HOME||path.join(home,'.codex'),'hooks.json');
   if(source==='claude') return path.join(process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude'),'settings.json');
+  if(source==='gemini') return path.join(home,'.gemini','settings.json');
+  if(source==='antigravity') return path.join(home,'.gemini','config','hooks.json');
   throw Error('Unknown source');
 }
 function snapshot(p) {
@@ -20,41 +22,75 @@ function snapshot(p) {
     throw Error('Unsupported configuration file');
   return fs.readFileSync(p,'utf8');
 }
-function parse(text) {
+const object=x=>x && typeof x==='object' && !Array.isArray(x);
+function parse(text,source) {
   const data=text===null ? {} : JSON.parse(text);
-  const object=x=>x && typeof x==='object' && !Array.isArray(x);
-  if(!object(data) || (Object.hasOwn(data,'hooks') && !object(data.hooks))) throw Error('Invalid settings');
-  for (const groups of Object.values(data.hooks||{})) {
+  if(!object(data)) throw Error('Invalid settings');
+  if(source==='antigravity') {
+    // Native format is a map of named definitions, with no outer "hooks" key.
+    for(const definition of Object.values(data)) {
+      if(!object(definition)) throw Error('Invalid hook definition');
+      for(const [event,entries] of Object.entries(definition)) {
+        if(event==='enabled' && typeof entries==='boolean') continue;
+        if(!Array.isArray(entries) || !entries.every(h=>object(h) &&
+          (typeof h.command==='string' || (Array.isArray(h.hooks) &&
+            h.hooks.every(c=>object(c) && typeof c.command==='string')))))
+          throw Error('Invalid hook handler');
+      }
+    }
+    return data;
+  }
+  if(Object.hasOwn(data,'hooks') && !object(data.hooks)) throw Error('Invalid hooks');
+  for (const [name,groups] of Object.entries(data.hooks||{})) {
+    if(source==='gemini' && (name==='enabled' && typeof groups==='boolean' ||
+      name==='disabled' && Array.isArray(groups) && groups.every(g=>typeof g==='string'))) continue;
     if (!Array.isArray(groups) || !groups.every(g=>object(g) && Array.isArray(g.hooks) && g.hooks.every(object)))
       throw Error('Invalid hook group');
   }
   return data;
 }
+function handlers(events) {
+  return Object.values(events).filter(Array.isArray).flat().filter(object).flatMap(g=>g.hooks||[g]);
+}
 function manifest(source,p) {
   return path.join(root,'installed-'+source+'-'+digest(p).slice(0,16)+'.json');
 }
 function inspect(source) {
-  const p=location(source), raw=snapshot(p), data=parse(raw);
+  const p=location(source), raw=snapshot(p), data=parse(raw,source);
   const journal=manifest(source,p), meta=readPrivate(journal);
-  const existing=data.hooks||{};
+  const ag=source==='antigravity';
+  const existing=ag?data.agentbell||{}:data.hooks||{};
   const owned=meta?.hooks||{};
   const present=Object.keys(owned).filter(key=>existing[key]?.some(g=>same(g,owned[key][0])));
-  const active=present.length>0 && present.length===Object.keys(owned).length;
-  const other=Object.values(existing).flat().flatMap(g=>g.hooks).map(h=>h.command).filter(s=>typeof s==='string');
-  const manual=other.some(cmd=>cmd.includes(require.resolve('./hook.cjs')) &&
-    !Object.values(owned).some(gs=>gs[0].hooks[0].command===cmd));
+  const active=!!meta && (ag?same(existing,owned):present.length>0 && present.length===Object.keys(owned).length);
+  const all=ag?Object.values(data).flatMap(handlers):handlers(existing);
+  const other=all.map(h=>h.command).filter(s=>typeof s==='string');
+  const managed=handlers(owned).map(h=>h.command);
+  const nameCollision=ag && !meta && Object.hasOwn(data,'agentbell');
+  const manual=nameCollision ||
+    other.some(cmd=>cmd.includes(require.resolve('./hook.cjs')) && !managed.includes(cmd));
   const status=readPrivate(path.join(root,source+'.json'));
   let state='尚未接入';
   if(manual) state='发现手动配置，请检查重复项';
+  if(nameCollision) state='已有同名 agentbell 配置 · 请手动核对';
   if(meta && !active) state='配置已变更，请核对';
   if(active) {
     state=source==='codex'?'已配置 · 请在 /hooks 检查信任，等待事件':'已配置 · 等待新会话事件';
     if(status && status.ts>=meta.installed) state=status.ok?'已收到宿主事件':'采集异常 · 检查本地目录权限';
   }
-  const app=source==='codex'?['ChatGPT','Codex']:['Claude'];
-  const installed=raw!==null || fs.existsSync(path.dirname(p)) ||
-    app.some(a=>fs.existsSync('/Applications/'+a+'.app')) ||
-    (process.env.PATH||'').split(':').some(d=>d && fs.existsSync(path.join(d,source)));
+  const apps={codex:['ChatGPT','Codex'],claude:['Claude'],gemini:[],antigravity:['Antigravity','Antigravity IDE']};
+  const binary=source==='antigravity'?'agy':source;
+  const installed=apps[source].some(a=>fs.existsSync('/Applications/'+a+'.app')) ||
+    (process.env.PATH||'').split(':').some(d=>d && fs.existsSync(path.join(d,binary))) ||
+    (['codex','claude'].includes(source) && (raw!==null || fs.existsSync(path.dirname(p))));
+  if(!installed && raw!==null && !meta && !manual) state='发现配置 · 未找到宿主命令';
+  if(source==='gemini') {
+    const disabled=[data.hooksConfig?.disabled,data.hooks?.disabled].filter(Array.isArray).flat();
+    if(data.hooksConfig?.enabled===false || data.hooks?.enabled===false ||
+      handlers(owned).some(h=>disabled.includes(h.name)||disabled.includes(h.command)))
+      state='宿主已禁用部分或全部 Hook · 请在 /hooks 核对';
+  }
+  if(ag && existing.enabled===false) state='宿主已禁用该 Hook · 保持原设置';
   return {source,p,raw,data,journal,meta,owned,present,active,manual,installed,state,
     orca:other.some(c=>/orca/i.test(c)),last:active && status?.ok && status.ts>=meta.installed?status.ts:0};
 }
@@ -69,37 +105,50 @@ function plan(source,action,options={}) {
   const {p,raw,data,owned,meta,manual}=info;
   if(action!=='setup' && action!=='uninstall') throw Error('Unsupported operation');
   if(action==='setup' && manual) throw Error('Existing manual configuration');
-  const desired=action==='setup'?config(source,options).hooks:{};
+  const ag=source==='antigravity';
+  const desired=action==='setup'?config(source,options)[ag?'agentbell':'hooks']:{};
   const added=[],removed=[];
-  const hooks=data.hooks||{};
-  for (const [key,groups] of Object.entries(owned)) {
-    const matches=(hooks[key]||[]).filter(g=>same(g,groups[0]));
-    if(matches.length!==1) {
-      if(action==='setup') throw Error('Managed configuration changed');
-      continue; // Never delete a modified or ambiguous third-party group.
+  if(ag) {
+    // Own the entire named definition or leave it untouched, including user edits.
+    if(meta && !info.active && action==='setup') throw Error('Managed definition changed');
+    if((!meta || info.active) && !same(owned,desired)) {
+      removed.push(...Object.keys(owned));
+      added.push(...Object.keys(desired));
+      if(action==='setup') data.agentbell=desired;
+      else delete data.agentbell;
     }
-    if(same(groups,desired[key])) continue;
-    hooks[key].splice(hooks[key].findIndex(g=>same(g,groups[0])),1);
-    if(!hooks[key].length && !meta.initialKeys.includes(key)) delete hooks[key];
-    removed.push(key);
+  } else {
+    const hooks=data.hooks||{};
+    for (const [key,groups] of Object.entries(owned)) {
+      const matches=(hooks[key]||[]).filter(g=>same(g,groups[0]));
+      if(matches.length!==1) {
+        if(action==='setup') throw Error('Managed configuration changed');
+        continue; // Never delete a modified or ambiguous third-party group.
+      }
+      if(same(groups,desired[key])) continue;
+      hooks[key].splice(hooks[key].findIndex(g=>same(g,groups[0])),1);
+      if(!hooks[key].length && !meta.initialKeys.includes(key)) delete hooks[key];
+      removed.push(key);
+    }
+    for(const [key,groups] of Object.entries(desired)) {
+      if(same(groups,owned[key])) continue;
+      (hooks[key]??=[]).push(groups[0]);
+      added.push(key);
+    }
+    if(Object.keys(hooks).length || (meta?.hadHooks??Object.hasOwn(data,'hooks'))) data.hooks=hooks;
+    else delete data.hooks;
   }
-  for(const [key,groups] of Object.entries(desired)) {
-    if(same(groups,owned[key])) continue;
-    (hooks[key]??=[]).push(groups[0]);
-    added.push(key);
-  }
-  if(Object.keys(hooks).length || (meta?.hadHooks??Object.hasOwn(data,'hooks'))) data.hooks=hooks;
-  else delete data.hooks;
   const forget=action==='uninstall' && !!meta && !removed.length;
   const changed=!!(added.length||removed.length||forget);
   let output=changed ? JSON.stringify(data,null,2)+'\n' : raw;
   if(action==='uninstall' && meta && changed && meta.original && digest(data)===meta.originalDigest) {
     const backup=path.join(root,'backups',path.basename(meta.original));
     const original=snapshot(backup);
-    if(original!==null && same(parse(original),data)) output=original;
+    if(original!==null && same(parse(original,source),data)) output=original;
   }
   const token=digest([action,source,p,raw,meta,desired]);
-  return {...info,action,desired,added,removed,changed,output,token,forget};
+  const command=handlers(desired)[0]?.command;
+  return {...info,action,desired,command,added,removed,changed,output,token,forget};
 }
 function apply(source,action,options,token) {
   const lock=path.join(directory(),'settings.lock');
@@ -119,7 +168,7 @@ function apply(source,action,options,token) {
     if(!fs.lstatSync(dir).isDirectory()) throw Error('Unsafe directory');
     const backup=source+'-'+crypto.randomUUID()+'.bak';
     if(raw!==null) fs.writeFileSync(path.join(directory('backups'),backup),raw,{mode:0o600,flag:'wx'});
-    const old=parse(raw);
+    const old=parse(raw,source);
     const next={installed:Date.now(),hooks:desired,hadHooks:meta?.hadHooks??Object.hasOwn(old,'hooks'),
       initialKeys:meta?.initialKeys??Object.keys(old.hooks||{}),
       original:meta?meta.original:(raw===null?null:backup),originalDigest:meta?.originalDigest??digest(old)};

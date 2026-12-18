@@ -52,8 +52,9 @@ function age(ts, now) {
 }
 function identity(el, r, subtitle) {
   const title = item('span','caption');
-  const provider=r.source==='claude'?'Claude Code':'Codex';
-  const mark=item('span','provider '+(r.source==='claude'?'claude':'codex'),r.source==='claude'?'✳':'⌘');
+  const agent=r.source||'codex';
+  const {name:provider,mark:symbol}=AgentBell.providers[agent];
+  const mark=item('span','provider '+agent,symbol);
   mark.setAttribute('aria-hidden','true');
   const caption=item('b','',r.name);
   caption.title=r.name;
