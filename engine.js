@@ -61,61 +61,107 @@ const AgentBell = (() => {
     return { groups, skipped, partial };
   }
 
+  const day=86400000;
+  const attention = ['wait','verify','failed'];
+  const priority=[...attention,'busy','done','unknown'];
+  const compare=(a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state) ||
+    (attention.includes(a.state)?a.ts-b.ts:b.ts-a.ts);
+
   function classify(events, now = Date.now()) {
-    let turn = '', end = false, started = false, last, compacting = false;
-    const children = new Set(), pending = [];
-    const history = [];
+    let turn='', end=false, started=false, last, compacting=false, failure;
+    const children=new Set(), pending=[], history=[];
+    const finishedTurns=new Set();
+    function candidates(e,kind) {
+      const pool=pending.filter(p=>p.input===kind && (!e.agent || !p.agent || p.agent===e.agent));
+      for(const key of ['request','call']) {
+        if(!e[key]) continue;
+        const matched=pool.filter(p=>p[key]===e[key]);
+        if(matched.length) return matched;
+      }
+      return pool.filter(p=>(!p.tool || !e.tool || p.tool===e.tool) &&
+        (!p.request || !e.request || p.request===e.request) &&
+        (!p.call || !e.call || p.call===e.call));
+    }
+    function settle(e,input) {
+      const matches=candidates(e,input);
+      if(matches.length===1) pending.splice(pending.indexOf(matches[0]),1);
+      else for(const p of matches) p.uncertain=true;
+    }
+    function request(e) {
+      const input=e.kind==='InputPrompt';
+      const prompt=e.kind!=='PermissionRequest';
+      const options=candidates(e,input);
+      const exact=options.find(p=>(e.request && p.request===e.request) || (e.call && p.call===e.call));
+      // Notification events often omit tool_name and call ID. Bind a prompt only to a unique candidate.
+      const existing=exact || (prompt && options.length===1 ? options[0] : null);
+      if(existing) {
+        if(prompt && !existing.prompt) existing.prompt=e.ts;
+        return;
+      }
+      const id=JSON.stringify([turn,e.ts,e.kind,e.request,e.call,e.tool,e.agent]);
+      if(pending.some(p=>p.id===id && (prompt || e.request || e.call))) return;
+      pending.push({...e,id,input,prompt:prompt?e.ts:0});
+    }
     for (const e of events) {
-      const k = e.kind;
-      if (!Object.hasOwn(labels, k)) continue;
-      const child = k === 'SubagentStart' || k === 'SubagentStop';
-      if (k === 'UserPromptSubmit' || k === 'task_started') {
-        turn = e.turn || '';
-        started = true;
-        end = false;
-        pending.length = 0;
-        compacting = false;
-      } else if (!child && k !== 'SessionEnd') {
-        if (turn && e.turn && e.turn !== turn) continue;
-        if (!turn && e.turn) turn = e.turn;
-        if ((k === 'item_completed' || k === 'token_count') && (!started || end)) continue;
-        if (end && !finished.includes(k) && k !== 'PreCompact' && k !== 'PostCompact') continue;
+      const k=e.kind;
+      if(!Object.hasOwn(labels,k)) continue;
+      const child=k==='SubagentStart'||k==='SubagentStop';
+      if(k==='UserPromptSubmit'||k==='task_started') {
+        if(e.turn && finishedTurns.has(e.turn)) continue;
+        if(turn && turn!==e.turn) finishedTurns.add(turn);
+        turn=e.turn||'';
+        started=true;
+        end=compacting=false;
+        pending.length=0;
+        failure=null;
+      } else if(!child && k!=='SessionEnd') {
+        if(turn && e.turn && e.turn!==turn) continue;
+        if(!turn && e.turn) turn=e.turn;
+        if((k==='item_completed'||k==='token_count') && (!started||end)) continue;
+        if(end && !finished.includes(k) && k!=='PreCompact' && k!=='PostCompact') continue;
       }
-      if (k === 'SubagentStart') children.add(e.agent || '?');
-      if (k === 'SubagentStop') children.delete(e.agent || '?');
-      if (k === 'PreCompact') compacting = true;
-      if (k === 'PostCompact') compacting = false;
-      if (k === 'PermissionRequest') pending.push(e);
-      if (k === 'PostToolUse') {
-        // PermissionRequest has no guaranteed tool_use_id. Same-tool matching is approximate.
-        const match = pending.findIndex(p => p.tool === e.tool);
-        if (match >= 0) pending.splice(match, 1);
+      if(k==='SubagentStart') children.add(e.agent||'?');
+      if(k==='SubagentStop') children.delete(e.agent||'?');
+      if(k==='PreCompact') compacting=true;
+      if(k==='PostCompact') compacting=false;
+      if(['PermissionRequest','PermissionPrompt','InputPrompt'].includes(k)) request(e);
+      if(k==='PostToolUse' || k==='PostToolUseFailure') {
+        settle(e,false);
+        failure=k==='PostToolUseFailure'?e:null;
       }
-      if (finished.includes(k)) {
-        pending.length = 0;
-        compacting = false;
-        end = true;
-        if (k === 'SessionEnd') children.clear();
+      if(k==='ElicitationResult') settle(e,true);
+      if(k==='StopFailure') failure=e;
+      if(finished.includes(k) || k==='StopFailure') {
+        pending.length=0;
+        compacting=false;
+        end=true;
+        if(k==='SessionEnd') children.clear();
       }
-      last = e;
+      last=e;
       history.push(e);
     }
-    const result = (state, reason, ts = last?.ts) => ({state, reason, ts, history: history.slice(-6)});
-    if (!last) return result('unknown', '缺少可识别的轮次事件');
-    if (last.ts > now + 30000) return result('unknown', '事件时间晚于本机时间，请检查时钟');
-    if (end && !children.size && !compacting) return result('done', '本轮已结束，结果请回原窗口查看');
-    if (pending.length) {
-      const active = pending.filter(p => p.ts <= now + 30000 && now - p.ts <= maxAge);
-      if (!active.length) return result('unknown', '尚未看到授权结果，请核实原窗口');
-      const r = result('wait', '有授权请求，尚未看到对应的工具返回', active[0].ts);
-      r.requests = active.map(p => JSON.stringify([p.ts, p.turn, p.tool]));
-      return r;
+    const result=(state,reason,ts=last?.ts)=>({state,reason,ts,history:history.slice(-6)});
+    if(!last) return result('unknown','缺少可识别的轮次事件');
+    if(last.ts>now+30000 || pending.some(p=>p.ts>now+30000 || p.prompt>now+30000))
+      return result('unknown','事件时间晚于本机时间，请检查时钟');
+    const open=pending.filter(p=>now-p.ts<day);
+    const explicit=open.filter(p=>p.prompt && !p.uncertain && now-p.prompt<=maxAge);
+    if(open.length) {
+      const active=explicit.length?explicit:open;
+      const reason=explicit.length ? (explicit[0].input?'有交互提示，等待你回应':'已出现授权提示，请回到会话确认') :
+        open.some(p=>p.uncertain)?'多次同名调用，暂时无法确认哪一项已处理':
+        open.some(p=>p.prompt)?'提示已超过两分钟，尚未看到明确结果':'曾发起授权请求，可能已由系统处理';
+      return {...result(explicit.length?'wait':'verify',reason,Math.min(...active.map(p=>p.ts))),
+        requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
     }
-    if (now - last.ts > maxAge) return result('unknown', '超过 2 分钟没有确认状态的新证据');
-    if (compacting) return result('busy', '正在压缩上下文');
-    if (children.size) return result('busy', '仍有 ' + children.size + ' 个子任务未结束');
-    if (last.kind === 'SubagentStop' && !started) return result('unknown', '子任务已结束，主任务状态未知');
-    return result('busy', labels[last.kind] + '，尚未收到结束信号');
+    if(failure) return {...result('failed',labels[failure.kind]+'，请查看原窗口',failure.ts),
+      requests:[JSON.stringify([turn,failure.kind,failure.ts,failure.call])]};
+    if(end && !children.size && !compacting) return result('done','本轮已结束，结果请回原窗口查看');
+    if(now-last.ts>maxAge) return result('unknown','超过 2 分钟没有确认状态的新证据');
+    if(compacting) return result('busy','正在压缩上下文');
+    if(children.size) return result('busy','仍有 '+children.size+' 个子任务未结束');
+    if(last.kind==='SubagentStop' && !started) return result('unknown','子任务已结束，主任务状态未知');
+    return result('busy',labels[last.kind]+'，尚未收到结束信号');
   }
 
   // Reference rule for the comparison: base the state on the last signal alone.
@@ -125,38 +171,51 @@ const AgentBell = (() => {
     if (k === 'PermissionRequest') return 'wait';
     return finished.includes(k) || k === 'SubagentStop' ? 'done' : 'busy';
   }
-  // Each successful read is a snapshot, not a batch of new events. Keep only
-  // the request identities that have not yet aged out, including dismissed ones.
+  // Snapshot delivery. Dismissal and snooze belong to requests, not to a session's next turn.
   class Inbox {
-    seen = new Map();
-    unread = new Map();
-    initialized = false;
-
-    update(list, now) {
-      for (const [key, until] of this.seen) if (until < now) this.seen.delete(key);
-      const active = new Set();
-      const added = [];
-      for (const row of list) {
-        if (row.state !== 'wait') continue;
-        for (const id of row.requests) {
-          const key = JSON.stringify([row.id, id]);
+    seen=new Map();
+    unread=new Map();
+    muted=new Map();
+    initialized=false;
+    keys(row) { return (row.pending||row.requests||[]).map(id=>JSON.stringify([row.id,id])); }
+    mute(row,now,snooze=false) {
+      for(const key of this.keys(row)) this.muted.set(key,{until:snooze?now+60000:Infinity,expires:now+day});
+      this.unread.delete(row.id);
+    }
+    status(row,now) {
+      const keys=this.keys(row);
+      if(!keys.length || !keys.every(k=>this.muted.get(k)?.until>now)) return '';
+      return keys.some(k=>this.muted.get(k).until!==Infinity)?'已稍后提醒':'本次已忽略';
+    }
+    update(list,now) {
+      for(const [k,until] of this.seen) if(until<now) this.seen.delete(k);
+      for(const [k,m] of this.muted) if(m.expires<=now) this.muted.delete(k);
+      const active=new Set(), added=new Set();
+      for(const row of list) {
+        if(!attention.includes(row.state)) continue;
+        for(const id of row.requests) {
+          const key=JSON.stringify([row.id,id]);
+          const muted=this.muted.get(key);
+          if(muted?.until>now) continue;
+          if(muted) this.muted.delete(key);
+          if(!muted && row.state!=='wait') continue;
           active.add(key);
-          if (this.seen.has(key)) continue;
-          this.seen.set(key, now + maxAge + 30000);
-          if (!this.initialized) continue;
-          if (!this.unread.has(row.id)) this.unread.set(row.id, new Set());
+          if(!muted && this.seen.has(key)) continue;
+          this.seen.set(key,now+day);
+          if(!this.initialized) continue;
+          if(!this.unread.has(row.id)) this.unread.set(row.id,new Set());
           this.unread.get(row.id).add(key);
-          if (!added.includes(row.id)) added.push(row.id);
+          added.add(row.id);
         }
       }
-      for (const [id, keys] of this.unread) {
-        for (const key of keys) if (!active.has(key)) keys.delete(key);
-        if (!keys.size) this.unread.delete(id);
+      for(const [id,keys] of this.unread) {
+        for(const key of keys) if(!active.has(key)) keys.delete(key);
+        if(!keys.size) this.unread.delete(id);
       }
-      this.initialized = true;
-      return added;
+      this.initialized=true;
+      return [...added];
     }
   }
-  return {parse, classify, baseline, labels, hooks, maxAge, validLabel, Inbox};
+  return {parse,classify,baseline,labels,hooks,maxAge,validLabel,Inbox,day,attention,priority,compare};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

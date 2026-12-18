@@ -1,7 +1,7 @@
 'use strict';
 
 // Session-local state. The browser permission and our per-connection opt-in are separate.
-function createAlerts(visit) {
+function createAlerts(visit,redraw) {
   const el = id => document.getElementById(id);
   const inbox = new AgentBell.Inbox();
   let desktop = false, disposed = false, first = '', latest = null;
@@ -47,7 +47,7 @@ function createAlerts(visit) {
     close(id);
     try {
       // No file name, project name, command, user label or conversation contents on the lock screen.
-      const n = new Notification('AgentBell · 新的授权请求', {
+      const n = new Notification('AgentBell · 有会话需要查看', {
         body:'有会话可能需要确认。点击查看对应会话。', silent:true
       });
       notifications.set(id,n);
@@ -61,17 +61,25 @@ function createAlerts(visit) {
     first = inbox.unread.keys().next().value;
     el('alertBar').hidden = !count;
     const row = count && latest.find(r=>r.id===first);
-    el('alertTitle').textContent = row ? row.name+' · 新的授权请求' : '';
+    el('alertTitle').textContent = row ? row.name+' · 有会话需要查看' : '';
     el('alertInfo').textContent = !row ? '' : count === 1 ? '请回原窗口核实是否需要确认' : '另有 '+(count-1)+' 个会话待查看';
   }
   el('jump').onclick = () => open(first);
-  el('dismiss').onclick = () => { close(first);inbox.unread.delete(first);showBanner(); };
+  function mute(row,snooze) {
+    if(!row) return;
+    inbox.mute(row,Date.now(),snooze);
+    close(row.id);
+    showBanner();
+    redraw();
+  }
+  el('dismiss').onclick=()=>mute(latest.find(r=>r.id===first),false);
   el('notify').disabled = false;
   setDesktop(false);
 
   function update(list, now, source, loaded) {
     latest = list;
-    const waiting = list.filter(r=>r.state==='wait').length;
+    for (const row of list) row.muted=inbox.status(row,now);
+    const waiting = list.filter(r=>AgentBell.attention.includes(r.state) && !r.muted).length;
     document.title = (waiting && source!=='demo' ? '('+waiting+') ' : '')+'AgentBell · 本地会话看板';
     el('notify').hidden = source!=='live' || (!desktop && !list.some(r=>r.hook));
     if (source==='snapshot' || !loaded) return;
@@ -87,5 +95,5 @@ function createAlerts(visit) {
     el('alertTitle').textContent = el('alertInfo').textContent = '';
     latest = null;
   }
-  return {update,dispose};
+  return {update,dispose,mute,due:()=>[...inbox.muted.values()].some(m=>m.until<=Date.now())};
 }

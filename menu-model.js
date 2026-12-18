@@ -1,9 +1,9 @@
 'use strict';
 // Shared by the macOS script host and Node's test runner.
 const BellMenu = ((engine, examples) => {
-  const names = {wait:'待查看', busy:'进行中', unknown:'需核实', done:'已结束'};
-  const order = Object.keys(names);
-  const symbols = {wait:'bell.badge.fill',busy:'play.circle',done:'checkmark.circle',unknown:'questionmark.circle'};
+  const names = {wait:'等待处理',verify:'待核实',failed:'执行异常',busy:'执行中',done:'本轮结束',unknown:'状态未知'};
+  const order = engine.priority;
+  const symbols = {wait:'bell.badge.fill',verify:'clock.badge.questionmark',failed:'exclamationmark.triangle',busy:'play.circle',done:'checkmark.circle',unknown:'questionmark.circle'};
   const day = 24 * 60 * 60 * 1000;
   const maxRows = 12;
 
@@ -48,7 +48,7 @@ const BellMenu = ((engine, examples) => {
   function example(step) {
     const sessions=demoLabels.map((name,i)=>({id:String(i),name,events:examples[i].events}));
     if (step>0) {
-      const kinds = ['UserPromptSubmit','PermissionRequest','PostToolUse','Stop'];
+      const kinds = ['UserPromptSubmit','PermissionPrompt','PostToolUse','Stop'];
       const events=kinds.slice(0,step+1).map((kind,i)=>({kind,ts:demoTime-(step-i)*1000,tool:'check'}));
       sessions.push({id:'check',name:'发布前检查',events});
     }
@@ -57,20 +57,22 @@ const BellMenu = ((engine, examples) => {
 
   function snapshot(feed, now, inbox) {
     const rows=[];
-    for (const {id,name,events} of feed.sessions) {
+    for (const {id,name,events,source} of feed.sessions) {
       const x=engine.classify(events,now);
       // Avoid filling the menu with long-finished sessions. Keep every active one.
       if (!x.ts || now-x.ts>day) continue;
-      rows.push({id,name,...x});
+      rows.push({id,name,source,...x});
     }
-    rows.sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state) || b.ts-a.ts);
-    const counts={wait:0,busy:0,unknown:0,done:0};
+    rows.sort(engine.compare);
+    const counts={wait:0,verify:0,failed:0,busy:0,done:0,unknown:0};
     for (const row of rows) counts[row.state]++;
     const added=inbox.update(rows,now);
-    const state=rows[0]?.state;
+    for(const r of rows) r.muted=inbox.status(r,now);
+    const needs=rows.filter(r=>engine.attention.includes(r.state) && !r.muted);
+    const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
     const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') : '近 24 小时暂无信号';
-    return {rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
-      title:counts.wait ? String(counts.wait) : '',
+    return {all:rows,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
+      title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
   return {names,symbols,age,decode,combineLogs,snapshot,example,demoTime,demoButtons};

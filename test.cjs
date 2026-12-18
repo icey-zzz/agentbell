@@ -51,7 +51,7 @@ test('Unsupported and absent data never imply success',()=>{
 test('Multiple concurrent requests are cleared independently',()=>{
   const e=[{kind:'PermissionRequest',tool:'a'},{kind:'PermissionRequest',tool:'b'},
     {kind:'PostToolUse',tool:'b'}].map(x=>({...x,ts:now}));
-  assert.equal(classify(e,now).state,'wait');
+  assert.equal(classify(e,now).state,'verify');
   assert.equal(classify([...e,{kind:'PostToolUse',tool:'a',ts:now}],now).state,'busy');
 });
 test('A new turn discards an old unanswered request',()=>{
@@ -68,7 +68,7 @@ test('Hook output is pseudonymous, ignores unsupported hooks and isolates sessio
   assert.doesNotMatch(JSON.stringify(a),/private/);
   const sessions=parse([a,b].map(x=>JSON.stringify(x)).join('\n')).groups;
   assert.equal(sessions.size,2);
-  assert.equal(classify(sessions.get('codex:'+a.session),now).state,'wait');
+  assert.equal(classify(sessions.get('codex:'+a.session),now).state,'verify');
   assert.equal(classify(sessions.get('codex:'+b.session),now).state,'done');
 });
 test('Collector accepts stdin, never returns a decision, writes a reloadable local feed',t=>{
@@ -80,7 +80,7 @@ test('Collector accepts stdin, never returns a decision, writes a reloadable loc
   const config=JSON.parse(run(['--config'],'').stdout);
   assert.deepEqual(Object.keys(config.hooks),hooks);
   assert.equal(fs.existsSync(file),false);
-  for(const [kind,expected] of [['UserPromptSubmit','busy'],['PermissionRequest','wait'],['PostToolUse','busy'],['Stop','done']]){
+  for(const [kind,expected] of [['UserPromptSubmit','busy'],['PermissionRequest','verify'],['PostToolUse','busy'],['Stop','done']]){
     const r=run([],JSON.stringify({hook_event_name:kind,session_id:'secretid',tool_name:'Bash',tool_input:{command:'never-log-this'}}));
     assert.equal(r.status,0);assert.equal(r.stdout,'');assert.equal(r.stderr,'');
     const data=fs.readFileSync(file,'utf8');
@@ -91,7 +91,7 @@ test('Collector accepts stdin, never returns a decision, writes a reloadable loc
 });
 
 const {Inbox} = require('./engine.js');
-const request = (ts,tool='build') => ({kind:'PermissionRequest',ts,tool});
+const request = (ts,tool='build') => ({kind:'PermissionPrompt',ts,tool});
 function row(id,events,at=now) { return {id,...classify(events,at)}; }
 
 test('Old requests stay visible but never trigger on first load or rescan',()=>{
@@ -183,7 +183,7 @@ test('The native feed and manually opened logs never impersonate each other',()=
   assert.equal(feed.sessions[0].name,'项目 A · '+signal.session.slice(0,8));
   const picked=menu.combineLogs([menu.decode(raw,false,'日志 1'),menu.decode(native('turn_complete'),false,'日志 2')]);
   const view=menu.snapshot(picked,now,new Inbox());
-  assert.deepEqual(view.counts,{wait:0,busy:1,unknown:0,done:1});
+  assert.deepEqual(view.counts,{wait:0,verify:0,failed:0,busy:1,unknown:0,done:1});
   assert.equal(view.title,'');
 });
 test('Counts and priority survive the twelve visible row limit',()=>{
@@ -196,15 +196,16 @@ test('Counts and priority survive the twelve visible row limit',()=>{
   const view=menu.snapshot(menu.decode(log.map(r=>JSON.stringify(r)).join('\n')),now,new Inbox());
   assert.equal(view.hidden,3);
   assert.equal(view.rows.length,12);
-  assert.equal(view.rows[0].state,'wait');
+  assert.equal(view.rows[0].state,'verify');
   assert.equal(view.counts.busy,14);
   assert.equal(view.counts.done,0);
 });
 test('Time alone changes the status of a cached pending request',()=>{
   const feed=menu.decode(JSON.stringify(project({session_id:'test',hook_event_name:'PermissionRequest'},now)));
   const inbox=new Inbox();
-  assert.equal(menu.snapshot(feed,now,inbox).counts.wait,1);
-  assert.equal(menu.snapshot(feed,now+120001,inbox).counts.unknown,1);
+  assert.equal(menu.snapshot(feed,now,inbox).counts.verify,1);
+  assert.equal(menu.snapshot(feed,now+120001,inbox).counts.verify,1);
+  assert.equal(menu.snapshot(feed,now+86400001,inbox).counts.verify,0);
 });
 test('A damaged log cannot hide healthy ones or disclose raw contents',()=>{
   const damaged=menu.decode('bad\n{"contents":"private message"',true,'日志 1');

@@ -3,10 +3,12 @@ const $ = id => document.getElementById(id);
 const {parse, classify, labels, baseline} = AgentBell;
 const demoTime = 1_800_000_000_000;
 const states = {
-  wait: ['待查看','回到原窗口核实是否需要你确认。看板只观察，不会代你操作。','M5 17h14l-2-4V9a5 5 0 0 0-10 0v4zM10 20h4'],
-  busy: ['进行中','最近观察到活动，等待下一个信号。','M2 12h5l3-8 4 16 3-8h5'],
-  done: ['已结束','结束信号只说明本轮停止，无法证明任务成功。','M5 12l5 5L20 7'],
-  unknown: ['需核实','可能在长时间运行，也可能已经离线。请检查原窗口。','M12 3a9 9 0 1 0 .01 0M12 7v5l3 2']
+  wait: ['等待处理','回到原窗口核实是否需要你确认。看板只观察，不会代你操作。','M5 17h14l-2-4V9a5 5 0 0 0-10 0v4zM10 20h4'],
+  verify: ['待核实','系统可能自动处理。请查看原窗口，确认是否需要你。','M12 3a9 9 0 1 0 .01 0M9 9a3 3 0 1 1 4 3l-1 2m0 3h.01'],
+  failed: ['执行异常','工具失败后仍可能继续执行，详情以原窗口为准。','M12 3L2 21h20zM12 9v5m0 3h.01'],
+  busy: ['执行中','最近观察到活动，等待下一个信号。','M2 12h5l3-8 4 16 3-8h5'],
+  done: ['本轮结束','结束信号只说明本轮停止，无法证明任务成功。','M5 12l5 5L20 7'],
+  unknown: ['状态未知','可能在长时间运行，也可能已经离线。请检查原窗口。','M12 3a9 9 0 1 0 .01 0M12 7v5l3 2']
 };
 const keys = Object.keys(states);
 const aliases = new Map();
@@ -23,7 +25,7 @@ function connectAlerts() {
     const selected = document.querySelector('.row.selected');
     selected?.focus({preventScroll:true});
     $('detail').scrollIntoView({block:'nearest'});
-  });
+  },render);
 }
 let lastView = '', rows = [], filter = '', focusId = '', handles = [], version = 0, source = 'demo', reading = false;
 const item = (tag, cls, value) => {
@@ -36,7 +38,7 @@ function graphic(state, avatar) {
   const wrap = item('span', avatar ? 'bot' : 'icon');
   wrap.setAttribute('aria-hidden','true');
   // SVG uses only the internal state enum. File-derived strings go through textContent.
-  const eyes = {wait:'M16 20v4m10-4v4',busy:'M15 23l3-3 2 2m3 0 2-2 3 3',done:'M15 22h4m5 0h4',unknown:'M15 21h3m7 1h3'}[state];
+  const eyes = {failed:'M16 21l3 3m-3 0l3-3m6 0l3 3m-3 0l3-3',verify:'M16 21h3m6-1v4',wait:'M16 20v4m10-4v4',busy:'M15 23l3-3 2 2m3 0 2-2 3 3',done:'M15 22h4m5 0h4',unknown:'M15 21h3m7 1h3'}[state];
   wrap.innerHTML = avatar ?
     '<svg viewBox="0 0 44 44" fill="none"><rect width="44" height="44" rx="14" fill="var(--wash)"/><path d="M22 10v5M8 21v5m28-5v5" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/><circle cx="22" cy="9" r="2.5" fill="var(--dot)"/><rect x="10" y="14" width="24" height="18" rx="6" fill="white" stroke="var(--accent)" stroke-width="2"/><path d="'+eyes+'" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 28h6" stroke="var(--dot)" stroke-width="1.8" stroke-linecap="round"/></svg>' :
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+states[state][2]+'"/></svg>';
@@ -61,15 +63,15 @@ function render() {
   const demo = source === 'demo';
   const now = demo ? demoTime : Date.now();
   const list = rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)}));
-  list.sort((a,b)=>keys.indexOf(a.state)-keys.indexOf(b.state) || b.ts-a.ts);
+  list.sort(AgentBell.compare);
   $('ring').hidden = !demo;
   alerts.update(list,now,source,demo || loadedOnce);
   const count = k => list.filter(x=>x.state===k).length;
-  const n = count('wait'), u = count('unknown');
+  const n=count('wait'), u=count('verify');
   $('mode').textContent = demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新';
   $('reset').textContent = demo ? '重置演示' : '断开并返回演示';
-  $('headline').textContent = !rows.length ? '没有可识别的会话' : n ? '有 '+n+' 个会话可能在等你' : '暂时没有待查看的请求';
-  $('desc').textContent = rows.length ? '共 '+rows.length+' 个会话，'+count('busy')+' 个进行中，'+count('done')+' 个已结束'+(u?'，另有 '+u+' 个需要核实':'')+'。' : '请选择 AgentBell 信号文件或包含轮次事件的 Codex 日志。';
+  $('headline').textContent = !rows.length?'没有可识别的会话':n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':'暂无明确的交互请求';
+  $('desc').textContent=rows.length?'共 '+rows.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中。':'请选择 AgentBell 信号文件或 Codex 日志。';
   $('stats').replaceChildren();
   for(const k of keys){
     const btn = item('button','card '+k+(filter===k?' active':''));
@@ -108,6 +110,16 @@ function render() {
     flow.append(event);
   }
   panel.append(head,reason,item('h3','','最近的信号'),flow);
+  if (source==='live' && r.requests) {
+    if (r.muted) panel.append(item('p','note',r.muted+'，原请求保持不变。'));
+    const actions=item('div','remind');
+    for(const [name,later] of [['1 分钟后提醒',true],['本次忽略',false]]) {
+      const button=item('button','btn',name);
+      button.onclick=()=>alerts.mute(r,later);
+      actions.append(button);
+    }
+    panel.append(actions);
+  }
   if (!demo) {
     const rename=item('button','btn','设置备注名 · 仅本页');
     rename.onclick=()=>{
@@ -179,7 +191,7 @@ async function refresh() {
           if(rollout) messages.add('普通 Codex 日志缺少授权事件，仅供查看轮次进度。');
           const id=i+'-'+key;
           const label=events.at(-1)?.label || '会话';
-          loaded.push({id,events,hook:!rollout,name:rollout?file.name:label+' · '+key.slice(0,8),
+          loaded.push({id,events,hook:!rollout,name:rollout?file.name:label+' · '+key.split(':').pop().slice(0,8),
             origin:(rollout?'Codex 日志':'AgentBell Hook')+' · 文件 '+(i+1)});
         }
       } catch { messages.add('文件 '+(i+1)+' 读取失败，请重新选择。'); }
@@ -193,7 +205,7 @@ async function refresh() {
         const x=classify(r.events);
         return [r.id,r.name,x.state,x.requests,x.reason,age(x.ts,Date.now()),x.history.map(e=>[e.kind,e.ts])];
       }));
-      if (fingerprint!==lastView) {lastView=fingerprint;render()}
+      if (fingerprint!==lastView || alerts.due()) {lastView=fingerprint;render()}
     }
   } finally {if(reading===gen)reading=false}
 }
@@ -256,10 +268,10 @@ $('ring').onclick=()=>{
   // Give each trial its own ID even though the demo clock is frozen.
   const turn=String(++demoRound);
   rows=rows.filter(x=>x.id!=='preview');
-  rows.push({id:'preview',name:'发布前检查',origin:'Codex · 模拟提醒',topic:'请求运行检查命令',
+  rows.push({id:'preview',name:'发布前检查',origin:'Claude Code · 模拟提醒',topic:'请求运行检查命令',
     events:[{kind:'UserPromptSubmit',turn,ts:demoTime-18000},
             {kind:'PreToolUse',turn,tool:'check',ts:demoTime-8000},
-            {kind:'PermissionRequest',turn,tool:'check',ts:demoTime}],
+            {kind:'PermissionPrompt',turn,tool:'check',ts:demoTime}],
     steps:[{kind:'PostToolUse',tool:'check',turn},{kind:'Stop',turn}]});
   render();
 };
