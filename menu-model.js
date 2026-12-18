@@ -43,14 +43,13 @@ const BellMenu = ((engine, examples) => {
 
   // Freeze simulated time so the scenarios remain repeatable with the menu open.
   const demoTime = 1_800_000_000_000;
-  const demoLabels = ['结算接口','订单回归','整理文档','搜索排序','索引更新'];
   const demoButtons = ['模拟新授权请求','模拟工具返回','模拟任务结束','重置演示'];
   function example(step) {
-    const sessions=demoLabels.map((name,i)=>({id:String(i),name,events:examples[i].events}));
+    const sessions=examples.demo().map(s=>({...s,name:s.name+' · '+s.short}));
     if (step>0) {
       const kinds = ['UserPromptSubmit','PermissionPrompt','PostToolUse','Stop'];
       const events=kinds.slice(0,step+1).map((kind,i)=>({kind,ts:demoTime-(step-i)*1000,tool:'check'}));
-      sessions.push({id:'check',name:'发布前检查',events});
+      sessions.push({id:'check',source:'claude',name:'发布前检查',events});
     }
     return {sessions,note:''};
   }
@@ -60,7 +59,7 @@ const BellMenu = ((engine, examples) => {
     for (const {id,name,events,source} of feed.sessions) {
       const x=engine.classify(events,now);
       // Avoid filling the menu with long-finished sessions. Keep every active one.
-      if (!x.ts || now-x.ts>day) continue;
+      if (!x.ts || now-x.ts>=day) continue;
       rows.push({id,name,source,...x});
     }
     rows.sort(engine.compare);

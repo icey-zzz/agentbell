@@ -54,7 +54,7 @@ function run(argv) {
   const file = testing ? scratch : ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/signals.jsonl';
   const read = createReader(file);
   let inbox = new AgentBell.Inbox(), demo = argv[1] === '--demo', step = 0;
-  let alerts = false, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
+  let alerts = !testing && !demo, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
   let target, logs = [], testQuit = false, didQuit = false;
 
   // Pass arguments directly to Node. No shell evaluation or access to host settings in demo/self-test.
@@ -136,12 +136,44 @@ function run(argv) {
     m.addItem(e);
     return e;
   }
+  let routes={}, routesFor, lastSweep=0;
+  const aliases=new Map();
+  function requestFocus(sender) {
+    const key=ObjC.unwrap(sender.representedObject);
+    const row=current.all.find(r=>r.id===key);
+    if(!row || demo || logs.length || testing) return;
+    try {
+      if(helper(['focus',key]).opened) {
+        warning=routes[key]?.type==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
+        refresh();
+        return;
+      }
+    } catch {}
+    dialog('无法安全定位','请手动查看 '+row.name+'。窗口可能已关闭、被复用，或系统未授予切换权限。');
+  }
+  function rename(sender) {
+    const key=ObjC.unwrap(sender.representedObject);
+    if(testing || demo || !current.all.some(r=>r.id===key)) return;
+    const alert=$.NSAlert.alloc.init;
+    alert.messageText='设置会话别名';
+    alert.informativeText='只在本次启动中显示。留空恢复默认名称。';
+    const field=$.NSTextField.alloc.initWithFrame($.NSMakeRect(0,0,270,26));
+    field.stringValue=aliases.get(key)||'';
+    alert.accessoryView=field;
+    alert.addButtonWithTitle('取消');alert.addButtonWithTitle('保存');
+    app.activateIgnoringOtherApps(true);
+    if(Number(alert.runModal)!==1001) return;
+    const name=ObjC.unwrap(field.stringValue).trim();
+    if(name && !AgentBell.validLabel(name)) {dialog('别名格式不支持','使用 1–32 个字母、汉字、数字、空格、点、横线或下划线。');return;}
+    if(name) aliases.set(key,name); else aliases.delete(key);
+    refresh();
+  }
   function draw(view,now) {
     const prefix = demo ? '演示 ' : '';
     const mode = demo ? '演示模式' : logs.length ? '所选日志' : '本地信号';
     const title = (prefix+view.title).trim();
     const stamp = JSON.stringify([mode,step,alerts,warning,view.summary,view.note,
-      view.rows.map(r=>[r.id,r.name,r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
+      view.all.map(r=>[r.id,r.name,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
     const desc = mode+' · '+view.summary;
@@ -155,10 +187,19 @@ function run(argv) {
     if (view.note) entry(m,view.note);
     if (warning) entry(m,warning);
     if (view.rows.length) m.addItem($.NSMenuItem.separatorItem);
-    for (const r of view.rows) {
-      const row = entry(m,BellMenu.names[r.state]+'    '+r.name,null,BellMenu.symbols[r.state]);
+    function addSession(parent,r) {
+      const agent=r.source==='claude'?'✳ Claude Code':'⌘ Codex';
+      const elapsed=BellMenu.age(r.ts,now);
+      const label=[BellMenu.names[r.state],agent,r.name,elapsed].join('   ');
+      const row=entry(parent,label,null,BellMenu.symbols[r.state]);
       const sub = menu();
       entry(sub,r.reason);
+      if(!demo && !logs.length) {
+        const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca'}[r.route];
+        if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(r.id);
+        else entry(sub,'无法定位 · 请按来源和编号手动查找');
+        entry(sub,'设置会话别名…','rename:','pencil').representedObject=$(r.id);
+      }
       if(!demo && !logs.length && r.requests) {
         if(r.muted) entry(sub,r.muted);
         for(const [label,action] of [['1 分钟后提醒','snooze:'],['本次忽略','dismiss:']]) {
@@ -173,7 +214,14 @@ function run(argv) {
       row.enabled = true;
       row.submenu = sub;
     }
-    if (view.hidden) entry(m,'另有 '+view.hidden+' 个会话未展开');
+    for(const row of view.rows) addSession(m,row);
+    if(view.hidden) {
+      const more=entry(m,'全部会话 · '+view.all.length);
+      const all=menu();
+      for(const row of view.all) addSession(all,row);
+      more.enabled=true;
+      more.submenu=all;
+    }
     m.addItem($.NSMenuItem.separatorItem);
     if (demo) entry(m,BellMenu.demoButtons[step],'advance:','forward.end');
     else {
@@ -225,6 +273,19 @@ function run(argv) {
       inbox = new AgentBell.Inbox();
     }
     current = BellMenu.snapshot(feed,now,inbox);
+    if(!demo && !testing && !logs.length && node) {
+      if(feed!==routesFor || now-lastSweep>=60000) {
+        try {routes=helper(['targets']);}
+        catch {routes={};warning='定位信息不可用，请检查接入与诊断';}
+        routesFor=feed;lastSweep=now;
+      }
+      for(const row of current.all) {
+        const target=routes[row.id];
+        const label=aliases.get(row.id)||target?.label;
+        if(label) row.name=label+' · '+row.id.split(':').pop().slice(0,8);
+        row.route=target?.type||'';
+      }
+    }
     if (!demo && !logs.length && alerts && current.added.length) notify();
     draw(current,now);
   }
@@ -304,6 +365,7 @@ function run(argv) {
       'local:':method(function(){switchSource(false);}),
       'demo:':method(function(){switchSource(true);}),
       'openBoard:':method(function(){openFile('index.html');}),
+      'focus:':method(requestFocus),'rename:':method(rename),
       'setup:':method(function(){onboarding();}),
       'guide:':method(function(){openFile('README.md');}),
       'quit:':method(quit)
@@ -325,11 +387,11 @@ function run(argv) {
     }
     assert(current.note.includes('等待接入'),'missing feed');
     click('试用模拟会话');
-    assert(current.title==='1' && current.rows.length===5,'demo scenes');
+    assert(current.title==='3' && current.rows.length===6,'demo scenes');
     click('模拟新授权请求');
-    assert(current.title==='2','new request');
+    assert(current.title==='4','new request');
     click('模拟工具返回');
-    assert(current.title==='1','tool result');
+    assert(current.title==='3','tool result');
     click('模拟任务结束');
     assert(current.counts.done===2,'task ended');
     signal('PermissionPrompt');
@@ -344,6 +406,9 @@ function run(argv) {
     assert(ticks>0 && simulatedAlerts===1 && current.title==='1','poll and deduplicate');
     assert(ObjC.unwrap(item.button.title).trim()==='1','actual status button count');
     assert(item.menu.itemAtIndex(3).submenu.numberOfItems>=3,'session details');
+    const sub=item.menu.itemAtIndex(3).submenu;
+    sub.performActionForItemAtIndex(sub.indexOfItemWithTitle('本次忽略'));
+    assert(current.title==='' && current.rows[0].state==='wait','dismiss without approving');
     signal('Stop','中'.repeat(720000)+'\n');
     click('立即刷新');
     assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');

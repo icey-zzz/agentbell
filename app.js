@@ -34,14 +34,10 @@ const item = (tag, cls, value) => {
   if (value !== undefined) el.textContent = value;
   return el;
 };
-function graphic(state, avatar) {
-  const wrap = item('span', avatar ? 'bot' : 'icon');
+function graphic(state) {
+  const wrap=item('span','icon');
   wrap.setAttribute('aria-hidden','true');
-  // SVG uses only the internal state enum. File-derived strings go through textContent.
-  const eyes = {failed:'M16 21l3 3m-3 0l3-3m6 0l3 3m-3 0l3-3',verify:'M16 21h3m6-1v4',wait:'M16 20v4m10-4v4',busy:'M15 23l3-3 2 2m3 0 2-2 3 3',done:'M15 22h4m5 0h4',unknown:'M15 21h3m7 1h3'}[state];
-  wrap.innerHTML = avatar ?
-    '<svg viewBox="0 0 44 44" fill="none"><rect width="44" height="44" rx="14" fill="var(--wash)"/><path d="M22 10v5M8 21v5m28-5v5" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/><circle cx="22" cy="9" r="2.5" fill="var(--dot)"/><rect x="10" y="14" width="24" height="18" rx="6" fill="white" stroke="var(--accent)" stroke-width="2"/><path d="'+eyes+'" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 28h6" stroke="var(--dot)" stroke-width="1.8" stroke-linecap="round"/></svg>' :
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+states[state][2]+'"/></svg>';
+  wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+states[state][2]+'"/></svg>';
   return wrap;
 }
 function age(ts, now) {
@@ -56,13 +52,20 @@ function age(ts, now) {
 }
 function identity(el, r, subtitle) {
   const title = item('span','caption');
-  title.append(item('b','',r.name),item('small','',subtitle));
-  el.append(graphic(r.state,true),title,item('span','badge',states[r.state][0]));
+  const provider=r.source==='claude'?'Claude Code':'Codex';
+  const mark=item('span','provider '+(r.source==='claude'?'claude':'codex'),r.source==='claude'?'✳':'⌘');
+  mark.setAttribute('aria-hidden','true');
+  const caption=item('b','',r.name);
+  caption.title=r.name;
+  const line=item('small','',provider+(r.short?'  ·  '+r.short:'')+'  /  '+subtitle);
+  line.title=line.textContent;
+  title.append(caption,line);
+  el.append(mark,title,item('span','badge',states[r.state][0]));
 }
 function render() {
   const demo = source === 'demo';
   const now = demo ? demoTime : Date.now();
-  const list = rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)}));
+  const list = rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)})).filter(r=>!r.hook || now-r.ts<AgentBell.day);
   list.sort(AgentBell.compare);
   $('ring').hidden = !demo;
   alerts.update(list,now,source,demo || loadedOnce);
@@ -70,8 +73,8 @@ function render() {
   const n=count('wait'), u=count('verify');
   $('mode').textContent = demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新';
   $('reset').textContent = demo ? '重置演示' : '断开并返回演示';
-  $('headline').textContent = !rows.length?'没有可识别的会话':n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':'暂无明确的交互请求';
-  $('desc').textContent=rows.length?'共 '+rows.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中。':'请选择 AgentBell 信号文件或 Codex 日志。';
+  $('headline').textContent = !list.length?'没有可识别的会话':n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':'暂无明确的交互请求';
+  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中。':'请选择 AgentBell 信号文件或 Codex 日志。';
   $('stats').replaceChildren();
   for(const k of keys){
     const btn = item('button','card '+k+(filter===k?' active':''));
@@ -89,7 +92,7 @@ function render() {
   for(const r of shown) {
     const btn=item('button','row '+r.state+(r.id===focusId?' selected':''));
     btn.setAttribute('aria-pressed',String(r.id===focusId));
-    identity(btn,r,(demo?r.topic:r.reason)+' · '+age(r.ts,now));
+    identity(btn,r,(r.muted?r.muted+' · ':'')+age(r.ts,now));
     btn.onclick=()=>{focusId=r.id;render();if(matchMedia('(max-width:880px)').matches)$('detail').scrollIntoView({block:'nearest'})};
     $('sessions').append(btn);
   }
@@ -100,7 +103,7 @@ function render() {
   const panel=$('detail'), r=selected;
   panel.className='panel detail '+r.state;
   const head=item('div','identity');
-  identity(head,r,r.origin);
+  identity(head,r,age(r.ts,now));
   const reason=item('div','reason',r.reason);
   reason.append(item('small','',states[r.state][1]));
   const flow=item('div','timeline');
@@ -109,7 +112,9 @@ function render() {
     event.append(item('span','',labels[e.kind]),item('code','',e.kind),item('time','',age(e.ts,now)));
     flow.append(event);
   }
-  panel.append(head,reason,item('h3','','最近的信号'),flow);
+  panel.append(head,reason);
+  if(!demo && r.hook) panel.append(item('p','localHint','使用 Mac 菜单栏的「回到会话」定位。网页没有本机窗口权限。'));
+  panel.append(item('h3','','最近的信号'),flow);
   if (source==='live' && r.requests) {
     if (r.muted) panel.append(item('p','note',r.muted+'，原请求保持不变。'));
     const actions=item('div','remind');
@@ -146,22 +151,14 @@ function render() {
     panel.append(btn);
   }
 }
-function makeDemo(i){
-  const names=['结算接口重构','订单回归测试','整理接口文档','修复搜索排序','本地索引更新'];
-  const topics=['请求运行构建命令','主任务返回，子任务还在执行','正在压缩上下文','本轮已结束','长时间未收到新信号'];
-  const moves=[
-    [{kind:'PostToolUse',tool:'build'},{kind:'Stop'}],
-    [{kind:'SubagentStop',agent:'test'}],
-    [{kind:'PostCompact'},{kind:'Stop'}],
-    [{kind:'UserPromptSubmit'},{kind:'Stop'}],
-    [{kind:'PostToolUse'},{kind:'Stop'}]
-  ];
-  return {id:String(i),origin:'Codex · 模拟会话 0'+(i+1),name:names[i],topic:topics[i],events:scenarios[i].events.slice(),steps:moves[i]};
+function makeDemo(i) {
+  const row=scenarios.demo()[i];
+  return {...row,origin:'跨 Agent 演示 · 模拟会话'};
 }
 function notice(s){$('notice').textContent=s;$('notice').hidden=!s}
 function reset(){
   connectAlerts();
-  version++;lastView='';aliases.clear();handles=[];filter='';focusId='';source='demo';rows=[0,1,2,3,4].map(makeDemo);
+  version++;lastView='';aliases.clear();handles=[];filter='';focusId='';source='demo';rows=[0,1,2,3,4,5].map(makeDemo);
   notice('');render();
 }
 async function refresh() {
@@ -191,7 +188,7 @@ async function refresh() {
           if(rollout) messages.add('普通 Codex 日志缺少授权事件，仅供查看轮次进度。');
           const id=i+'-'+key;
           const label=events.at(-1)?.label || '会话';
-          loaded.push({id,events,hook:!rollout,name:rollout?file.name:label+' · '+key.split(':').pop().slice(0,8),
+          loaded.push({id,events,hook:!rollout,source:events[0].source||'codex',short:rollout?'':key.split(':').pop().slice(0,8),name:rollout?file.name:label,
             origin:(rollout?'Codex 日志':'AgentBell Hook')+' · 文件 '+(i+1)});
         }
       } catch { messages.add('文件 '+(i+1)+' 读取失败，请重新选择。'); }
@@ -203,7 +200,7 @@ async function refresh() {
       // Avoid redrawing an unchanged dashboard on every file poll.
       const fingerprint=JSON.stringify(rows.map(r=>{
         const x=classify(r.events);
-        return [r.id,r.name,x.state,x.requests,x.reason,age(x.ts,Date.now()),x.history.map(e=>[e.kind,e.ts])];
+        return [r.id,r.name,x.state,x.requests,Date.now()-x.ts>=AgentBell.day,x.reason,age(x.ts,Date.now()),x.history.map(e=>[e.kind,e.ts])];
       }));
       if (fingerprint!==lastView || alerts.due()) {lastView=fingerprint;render()}
     }
@@ -268,7 +265,7 @@ $('ring').onclick=()=>{
   // Give each trial its own ID even though the demo clock is frozen.
   const turn=String(++demoRound);
   rows=rows.filter(x=>x.id!=='preview');
-  rows.push({id:'preview',name:'发布前检查',origin:'Claude Code · 模拟提醒',topic:'请求运行检查命令',
+  rows.push({id:'preview',source:'claude',short:'7c9140',name:'发布前检查',origin:'Claude Code · 模拟提醒',topic:'请求运行检查命令',
     events:[{kind:'UserPromptSubmit',turn,ts:demoTime-18000},
             {kind:'PreToolUse',turn,tool:'check',ts:demoTime-8000},
             {kind:'PermissionPrompt',turn,tool:'check',ts:demoTime}],
@@ -278,4 +275,52 @@ $('ring').onclick=()=>{
 let demoRound=0;
 setInterval(()=>{if(source==='live')refresh()},3000);
 document.addEventListener('visibilitychange',()=>{if(source==='live'&&!document.hidden)refresh()});
-lab();reset();
+function trials() {
+  const runs=[];
+  const renderComparison=()=>{
+    const message=$('comparison');
+    if(!runs.every(r=>r.seconds!==null && r.inputs.every(input=>input.value!=='' && input.validity.valid))) {
+      message.textContent='两轮计时和三个计数都记录后显示差异。数据仅在本页保留。';
+      return;
+    }
+    const diff=(a,b)=>a===b?'持平':(a>b?'减少 ':'增加 ')+Number(Math.abs(a-b).toFixed(1));
+    const [manual,bell]=runs;
+    message.textContent='本组使用 AgentBell 后，耗时（秒）'+diff(manual.seconds,bell.seconds)+
+      manual.inputs.map((x,i)=>'，'+x.placeholder+diff(x.valueAsNumber,bell.inputs[i].valueAsNumber)).join('')+'。';
+  };
+  for(const title of ['逐窗查找','使用 AgentBell']) {
+    const row=item('div','trial'),btn=item('button','btn','开始计时'),time=item('output','','—');
+    const record={seconds:null,inputs:[],btn};
+    runs.push(record);
+    let start,timer;
+    btn.onclick=()=>{
+      if(start===undefined) {
+        start=performance.now();
+        record.seconds=null;
+        record.inputs.forEach(x=>{x.value=''});
+        time.textContent='0.0 s';
+        timer=setInterval(()=>{time.textContent=((performance.now()-start)/1000).toFixed(1)+' s'},200);
+        btn.textContent='停止计时';
+      } else {
+        clearInterval(timer);
+        record.seconds=Number(((performance.now()-start)/1000).toFixed(1));
+        time.textContent=record.seconds.toFixed(1)+' s';
+        start=undefined;
+        btn.textContent='重新测量';
+      }
+      for(const r of runs) if(r!==record) r.btn.disabled=start!==undefined;
+      renderComparison();
+    };
+    row.append(item('b','',title),btn,time);
+    for (const name of ['切换次数','误报','漏报']) {
+      const input=item('input');
+      input.type='number';input.min='0';input.step='1';input.placeholder=name;
+      input.setAttribute('aria-label',title+' · '+name);
+      input.oninput=renderComparison;
+      record.inputs.push(input);
+      row.append(input);
+    }
+    $('runs').append(row);
+  }
+}
+lab();trials();reset();

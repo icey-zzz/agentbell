@@ -165,3 +165,53 @@ test('Provider isolation and sleep never re-notify a stale approval',()=>{
   assert.equal(later.added.length,0);
   assert.equal(menu.snapshot(feed,base+86400001,box).rows.length,0);
 });
+function isolatedFocus(t,script) {
+  const {dir,env}=home(t);
+  const r=spawnSync(process.execPath,['-e',[
+    "const fs=require('node:fs'),assert=require('node:assert/strict');",
+    "const store=require('./private.cjs'),{project}=require('./adapters.cjs'),{list,focus}=require('./focus.cjs');",
+    "const id='12345678-1234-4567-8901-123456789abc';",
+    "const input={session_id:id,hook_event_name:'PermissionRequest',cwd:'/hidden/demo'};",
+    "const add=(source,env,data=input)=>{const e=project(data,Date.now(),source);store.save(e,data,{project:true},env);return source+':'+e.session};",
+    script].join('\n')],{env,cwd:__dirname,encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);
+  return dir;
+}
+test('iTerm GUID only, hidden in listing, reuse refuses both sessions',t=>{
+  isolatedFocus(t,[
+    "const env={ITERM_SESSION_ID:'w0t0p0:'+id};const key=add('claude',env);",
+    "assert.deepEqual(list()[key],{label:'demo',type:'iterm'});",
+    "assert.ok(focus(key,(p,args)=>{assert.equal(args.at(-1),id);return 'selected'}));",
+    "assert.equal(focus(key,()=> 'missing'),false);",
+    "const other=add('codex',env);assert.equal(list()[other].type,'');assert.equal(focus(key,assert.fail),false);",
+    "assert.equal(focus('../escape',assert.fail),false);",
+    "assert.equal(store.destination(input,'claude',{ITERM_SESSION_ID:'bad;echo'}),null);",
+    "assert.equal(store.destination(input,'claude',{...env,TMUX:'x'}),null);"
+  ].join('\n'));
+});
+test('Codex checks matching local transcript before opening a fixed URL',t=>{
+  isolatedFocus(t,[
+    "input.transcript_path='rollout-2026-01-01T00-00-00-'+id+'.jsonl';const key=add('codex',{});",
+    "assert.equal(focus(key,assert.fail),false);",
+    "const p=store.transcript(store.locator(key).target);fs.mkdirSync(require('node:path').dirname(p),{recursive:true});fs.writeFileSync(p,'');",
+    "assert.ok(focus(key,(program,args)=>{assert.equal(program,'/usr/bin/open');assert.equal(args.at(-1),'codex://threads/'+id)}));",
+    "const file=store.root+'/targets/'+key+'.json';assert.equal(fs.statSync(file).mode&0o077,0);",
+    "store.sweep(Date.now()+store.day+1);assert.equal(fs.existsSync(file),false);"
+  ].join('\n'));
+});
+test('Orca focus checks handle and connection and never falls through to another host',t=>{
+  isolatedFocus(t,[
+    "const key=add('codex',{ORCA_TERMINAL_HANDLE:'term_test',ITERM_SESSION_ID:id});",
+    "let calls=[];const stub=(program,args)=>{calls.push(args[1]);return JSON.stringify({result:{terminal:{handle:'term_test',connected:true},focus:{handle:'term_test',navigated:true}}})};",
+    "assert.equal(focus(key,stub),true);assert.deepEqual(calls,['show','switch']);",
+    "assert.equal(focus(key,()=>JSON.stringify({terminal:{handle:'term_other',connected:true}})),false);",
+    "assert.equal(focus(key,()=>JSON.stringify({terminal:{handle:'term_test',connected:false}})),false);",
+    "assert.equal(store.destination(input,'codex',{ORCA_TERMINAL_HANDLE:'--other',ITERM_SESSION_ID:id}),null);"
+  ].join('\n'));
+});
+test('Cross-agent demo includes the six states in product order',()=>{
+  const menu=require('./menu-model.js');
+  const rows=menu.snapshot(menu.example(0),menu.demoTime,new Inbox()).all;
+  assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','done','unknown']);
+  assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(['claude','codex']));
+});

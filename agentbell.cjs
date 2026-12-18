@@ -8,6 +8,16 @@ function main(args) {
   const action=args.shift()||'doctor';
   const json=args.includes('--json');
   const report=(data,message)=>console.log(json?JSON.stringify(data):message);
+  if(action==='targets') {
+    const list=require('./focus.cjs').list();
+    report(list,JSON.stringify(list));
+    return;
+  }
+  if(action==='focus') {
+    const opened=require('./focus.cjs').focus(args[0]);
+    report({opened},opened?'已请求定位，请核对会话。':'目标不可用，请手动定位。');
+    return;
+  }
   const options={};
   let source,token;
   while(args.length) {

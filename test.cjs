@@ -170,7 +170,7 @@ const menu = require('./menu-model.js');
 test('Menu demo completes a full permission cycle with no replay at baseline',()=>{
   const inbox=new Inbox();
   const snapshots=[0,1,2,3].map(i=>menu.snapshot(menu.example(i),menu.demoTime,inbox));
-  assert.deepEqual(snapshots.map(x=>x.title),['1','2','1','1']);
+  assert.deepEqual(snapshots.map(x=>x.title),['3','4','3','3']);
   assert.deepEqual(snapshots.map(x=>x.added),[[],['check'],[],[]]);
   assert.equal(snapshots[3].counts.done,2);
   assert.equal(snapshots[0].rows[0].state,'wait');
@@ -195,6 +195,7 @@ test('Counts and priority survive the twelve visible row limit',()=>{
   log.push(project({session_id:'ancient',hook_event_name:'Stop'},now-86400001));
   const view=menu.snapshot(menu.decode(log.map(r=>JSON.stringify(r)).join('\n')),now,new Inbox());
   assert.equal(view.hidden,3);
+  assert.equal(view.all.length,15);
   assert.equal(view.rows.length,12);
   assert.equal(view.rows[0].state,'verify');
   assert.equal(view.counts.busy,14);
