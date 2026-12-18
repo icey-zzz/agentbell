@@ -1,0 +1,168 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {classify, baseline, parse, hooks} = require('./engine.js');
+const {project} = require('./hook.cjs');
+const cases = require('./cases.js');
+const now = 1_800_000_000_000;
+for (const c of cases) test(c.title,()=>assert.equal(classify(c.events,now).state,c.expected));
+console.log('Last-event baseline:',cases.filter(c=>baseline(c.events)===c.expected).length,'/',cases.length);
+
+const native = (type,turn_id='1')=>JSON.stringify({
+  timestamp:new Date(now).toISOString(),type:'event_msg',payload:{type,turn_id}
+});
+const read = lines=>parse(lines.join('\n')).groups.get('rollout')||[];
+
+test('Raw log text and quoted event names do not cause false alerts',()=>{
+  const events=read([native('task_started'),JSON.stringify({
+    type:'response_item',payload:{type:'message',content:'PermissionRequest. Stop. private text'}
+  })]);
+  assert.equal(classify(events,now).state,'busy');
+  assert.doesNotMatch(JSON.stringify(events),/private text/);
+});
+test('Ignore a late finish for an older turn',()=>{
+  const ev=read([native('turn_started','1'),native('task_started','2'),native('turn_complete','1')]);
+  assert.equal(classify(ev,now).state,'busy');
+});
+test('Interrupted and finished turns close even when statistics follow',()=>{
+  for(const k of ['turn_aborted','task_complete','turn_complete']){
+    const ev=read([native('turn_started'),native(k),native('token_count')]);
+    assert.equal(classify(ev,now).state,'done');
+  }
+});
+test('Truncated record is retried by the next read, garbage lines are counted',()=>{
+  const delayed=native('task_complete');
+  const data='bad\n'+native('task_started')+'\n'+delayed.slice(0,-1);
+  const r=parse(data);
+  assert.equal(r.partial,true);assert.equal(r.skipped,1);
+  assert.equal(classify(r.groups.get('rollout'),now).state,'busy');
+  assert.equal(classify(parse(data+'}').groups.get('rollout'),now).state,'done');
+});
+test('Unsupported and absent data never imply success',()=>{
+  assert.equal(classify([],now).state,'unknown');
+  assert.equal(classify(read([native('token_count')]),now).state,'unknown');
+  assert.equal(parse('null\n{}\n42\n[1]').groups.size,0);
+  assert.equal(classify([{kind:'Stop',ts:now+31000}],now).state,'unknown');
+});
+test('Multiple concurrent requests are cleared independently',()=>{
+  const e=[{kind:'PermissionRequest',tool:'a'},{kind:'PermissionRequest',tool:'b'},
+    {kind:'PostToolUse',tool:'b'}].map(x=>({...x,ts:now}));
+  assert.equal(classify(e,now).state,'wait');
+  assert.equal(classify([...e,{kind:'PostToolUse',tool:'a',ts:now}],now).state,'busy');
+});
+test('A new turn discards an old unanswered request',()=>{
+  const e=[{kind:'PermissionRequest',tool:'a',turn:'1',ts:now-800},
+           {kind:'UserPromptSubmit',turn:'2',ts:now}];
+  assert.equal(classify(e,now).state,'busy');
+});
+test('Hook output is pseudonymous, ignores unsupported hooks and isolates sessions',()=>{
+  const input={hook_event_name:'PermissionRequest',session_id:'private-session',turn_id:'private-turn',
+    cwd:'private-dir',agent_id:'private-agent',tool_name:'private-name',tool_input:{command:'private-command'},prompt:'private-prompt'};
+  const a=project(input,now), b=project({...input,session_id:'second',hook_event_name:'Stop'},now);
+  assert.equal(project({}),null);
+  assert.equal(project({...input,hook_event_name:'Unrecognized'}),null);
+  assert.doesNotMatch(JSON.stringify(a),/private/);
+  const sessions=parse([a,b].map(x=>JSON.stringify(x)).join('\n')).groups;
+  assert.equal(sessions.size,2);
+  assert.equal(classify(sessions.get(a.session),now).state,'wait');
+  assert.equal(classify(sessions.get(b.session),now).state,'done');
+});
+test('Collector accepts stdin, never returns a decision, writes a reloadable local feed',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agentbell-test-'));
+  const file=path.join(dir,'.agentbell','signals.jsonl');
+  const run=(args,input)=>spawnSync(process.execPath,[path.join(__dirname,'hook.cjs'),...args],
+    {env:{...process.env,HOME:dir},encoding:'utf8',input});
+  t.after(()=>{
+    if(fs.existsSync(file))fs.unlinkSync(file);
+    if(fs.existsSync(path.dirname(file)))fs.rmdirSync(path.dirname(file));
+    fs.rmdirSync(dir);
+  });
+  const config=JSON.parse(run(['--config'],'').stdout);
+  assert.deepEqual(Object.keys(config.hooks),hooks);
+  assert.equal(fs.existsSync(file),false);
+  for(const [kind,expected] of [['UserPromptSubmit','busy'],['PermissionRequest','wait'],['PostToolUse','busy'],['Stop','done']]){
+    const r=run([],JSON.stringify({hook_event_name:kind,session_id:'secretid',tool_name:'Bash',tool_input:{command:'never-log-this'}}));
+    assert.equal(r.status,0);assert.equal(r.stdout,'');assert.equal(r.stderr,'');
+    const data=fs.readFileSync(file,'utf8');
+    assert.doesNotMatch(data,/secretid|Bash|never-log-this/);
+    assert.equal(classify([...parse(data).groups.values()][0]).state,expected);
+  }
+  assert.equal(fs.statSync(file).mode & 0o077,0);
+});
+
+const {Inbox} = require('./engine.js');
+const request = (ts,tool='build') => ({kind:'PermissionRequest',ts,tool});
+function row(id,events,at=now) { return {id,...classify(events,at)}; }
+
+test('Old requests stay visible but never trigger on first load or rescan',()=>{
+  const inbox = new Inbox();
+  const old = row('a',[request(now-5000)]);
+  assert.equal(old.state,'wait');
+  assert.deepEqual(inbox.update([old],now),[]);
+  assert.deepEqual(inbox.update([old],now+1),[]);
+  assert.equal(inbox.unread.size,0);
+});
+test('A new request sends once, even across temporary read errors and dismissal',()=>{
+  const inbox = new Inbox();
+  inbox.update([],now);
+  const a = row('a',[request(now)]);
+  assert.deepEqual(inbox.update([a],now),['a']);
+  assert.deepEqual(inbox.update([a],now+1),[]);
+  inbox.unread.delete('a');
+  inbox.update([],now+2);
+  assert.deepEqual(inbox.update([a],now+3),[]);
+  assert.equal(inbox.unread.size,0);
+});
+test('Distinct sessions remain independent and tool completion retracts one alert',()=>{
+  const inbox = new Inbox();
+  inbox.update([],now);
+  const first=[request(now)];
+  const b=row('b',first);
+  assert.deepEqual(inbox.update([row('a',first),b],now),['a','b']);
+  const done=row('a',[...first,{kind:'PostToolUse',ts:now,tool:'build'}]);
+  inbox.update([done,b],now);
+  assert.deepEqual([...inbox.unread.keys()],['b']);
+  inbox.update([row('b',first,now+120001)],now+120001);
+  assert.equal(inbox.unread.size,0);
+});
+test('An expired request does not hide a fresh one in the same session',()=>{
+  const inbox = new Inbox();
+  inbox.update([],now);
+  const events = [request(now-130000),request(now-1600,'search'),request(now-400,'test')];
+  const a = row('a',events);
+  assert.equal(a.state,'wait');
+  assert.equal(a.requests.length,2);
+  assert.equal(a.ts,now-1600);
+  assert.deepEqual(inbox.update([a],now),['a']);
+  assert.deepEqual(inbox.update([a],now+1),[]);
+  assert.equal(inbox.unread.size,1);
+  events.push({kind:'PostToolUse',ts:now+1,tool:'test'});
+  inbox.update([row('a',events,now+2)],now+2);
+  assert.equal(inbox.unread.size,1);
+  events.push({kind:'PostToolUse',ts:now+3,tool:'search'});
+  inbox.update([row('a',events,now+4)],now+4);
+  assert.equal(inbox.unread.size,0);
+});
+test('No alert for already resolved requests between two observations',()=>{
+  const inbox = new Inbox();
+  inbox.update([],now);
+  assert.deepEqual(inbox.update([row('a',[request(now),{kind:'Stop',ts:now}])],now),[]);
+  assert.equal(inbox.unread.size,0);
+});
+test('Only explicit, validated project labels reach the dashboard',()=>{
+  const raw={hook_event_name:'PermissionRequest',session_id:'id',cwd:'/Users/someone/private-project',label:'untrusted'};
+  assert.equal(project(raw,now).label,undefined);
+  assert.equal(project(raw,now,'订单服务').label,'订单服务');
+  assert.equal(project(raw,now,'/Users/person').label,undefined);
+  assert.equal(project(raw,now,'a'.repeat(33)).label,undefined);
+  const e=project(raw,now,'项目 One');
+  const readLabel=v=>parse(JSON.stringify(v)).groups.get(e.session)[0].label;
+  assert.equal(readLabel(e),'项目 One');
+  assert.equal(readLabel({...e,label:'<img>'}),undefined);
+  const r=spawnSync(process.execPath,[path.join(__dirname,'hook.cjs'),'--config','--label','订单服务'],{encoding:'utf8'});
+  assert.match(JSON.parse(r.stdout).hooks.PermissionRequest[0].hooks[0].command,/--label.*订单服务/);
+});

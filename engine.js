@@ -1,0 +1,156 @@
+'use strict';
+
+// Pure, dependency-free. Feed events in file order, separately for each session.
+const AgentBell = (() => {
+  const labels = {
+    UserPromptSubmit: '收到新任务', PreToolUse: '准备调用工具',
+    PermissionRequest: '发起授权请求', PostToolUse: '工具已返回',
+    PreCompact: '开始压缩上下文', PostCompact: '上下文压缩结束',
+    SubagentStart: '子任务启动', SubagentStop: '子任务结束',
+    Stop: '主任务停止输出', Interrupt: '本轮被中断', SessionEnd: '会话已关闭',
+    task_started: '本轮开始', task_complete: '本轮结束', turn_aborted: '本轮中断',
+    item_completed: '记录新进度', token_count: '用量更新'
+  };
+  const hooks = Object.keys(labels).filter(k => /^[A-Z]/.test(k));
+  const finished = ['Stop', 'Interrupt', 'SessionEnd', 'task_complete', 'turn_aborted'];
+  const maxAge = 120000;
+  // A public display name must be provided explicitly, never inferred from cwd.
+  const validLabel = label => typeof label === 'string' && /^[\p{L}\p{N}_. -]{1,32}$/u.test(label) && label.trim() === label;
+
+  // Extract only metadata. Do not search user or assistant text for signals.
+  function parse(text) {
+    const groups = new Map();
+    let skipped = 0;
+    let partial = false;
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let row;
+      try { row = JSON.parse(line); } catch {
+        if (i === lines.length - 1) partial = true;
+        else skipped++;
+        continue;
+      }
+      let e, key;
+      if (row?.agentbell === 1 && hooks.includes(row.kind)) {
+        if (typeof row.session !== 'string' || !/^[0-9a-f]{12}$/.test(row.session)) { skipped++; continue; }
+        const id = v => typeof v === 'string' && /^[a-f0-9]{12}$/.test(v) ? v : '';
+        key = row.session;
+        e = { kind: row.kind, ts: row.ts, agent: id(row.agent), turn: id(row.turn), tool: id(row.tool) };
+        if (validLabel(row.label)) e.label = row.label;
+      } else if (row?.type === 'event_msg') {
+        const p = row.payload;
+        let kind = p?.type;
+        if (kind === 'turn_started') kind = 'task_started';
+        if (kind === 'turn_complete') kind = 'task_complete';
+        if (!['task_started','task_complete','turn_aborted','item_completed','token_count'].includes(kind)) continue;
+        key = 'rollout';
+        e = { kind, ts: Date.parse(row.timestamp), turn: typeof p.turn_id === 'string' ? p.turn_id : '' };
+      } else continue;
+      if (!Number.isSafeInteger(e.ts) || e.ts <= 0 || e.ts > 8640000000000000) { skipped++; continue; }
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    return { groups, skipped, partial };
+  }
+
+  function classify(events, now = Date.now()) {
+    let turn = '', end = false, started = false, last, compacting = false;
+    const children = new Set(), pending = [];
+    const history = [];
+    for (const e of events) {
+      const k = e.kind;
+      if (!Object.hasOwn(labels, k)) continue;
+      const child = k === 'SubagentStart' || k === 'SubagentStop';
+      if (k === 'UserPromptSubmit' || k === 'task_started') {
+        turn = e.turn || '';
+        started = true;
+        end = false;
+        pending.length = 0;
+        compacting = false;
+      } else if (!child && k !== 'SessionEnd') {
+        if (turn && e.turn && e.turn !== turn) continue;
+        if (!turn && e.turn) turn = e.turn;
+        if ((k === 'item_completed' || k === 'token_count') && (!started || end)) continue;
+        if (end && !finished.includes(k) && k !== 'PreCompact' && k !== 'PostCompact') continue;
+      }
+      if (k === 'SubagentStart') children.add(e.agent || '?');
+      if (k === 'SubagentStop') children.delete(e.agent || '?');
+      if (k === 'PreCompact') compacting = true;
+      if (k === 'PostCompact') compacting = false;
+      if (k === 'PermissionRequest') pending.push(e);
+      if (k === 'PostToolUse') {
+        // PermissionRequest has no guaranteed tool_use_id. Same-tool matching is approximate.
+        const match = pending.findIndex(p => p.tool === e.tool);
+        if (match >= 0) pending.splice(match, 1);
+      }
+      if (finished.includes(k)) {
+        pending.length = 0;
+        compacting = false;
+        end = true;
+        if (k === 'SessionEnd') children.clear();
+      }
+      last = e;
+      history.push(e);
+    }
+    const result = (state, reason, ts = last?.ts) => ({state, reason, ts, history: history.slice(-6)});
+    if (!last) return result('unknown', '缺少可识别的轮次事件');
+    if (last.ts > now + 30000) return result('unknown', '事件时间晚于本机时间，请检查时钟');
+    if (end && !children.size && !compacting) return result('done', '本轮已结束，结果请回原窗口查看');
+    if (pending.length) {
+      const active = pending.filter(p => p.ts <= now + 30000 && now - p.ts <= maxAge);
+      if (!active.length) return result('unknown', '尚未看到授权结果，请核实原窗口');
+      const r = result('wait', '有授权请求，尚未看到对应的工具返回', active[0].ts);
+      r.requests = active.map(p => JSON.stringify([p.ts, p.turn, p.tool]));
+      return r;
+    }
+    if (now - last.ts > maxAge) return result('unknown', '超过 2 分钟没有确认状态的新证据');
+    if (compacting) return result('busy', '正在压缩上下文');
+    if (children.size) return result('busy', '仍有 ' + children.size + ' 个子任务未结束');
+    if (last.kind === 'SubagentStop' && !started) return result('unknown', '子任务已结束，主任务状态未知');
+    return result('busy', labels[last.kind] + '，尚未收到结束信号');
+  }
+
+  // Reference rule for the comparison: base the state on the last signal alone.
+  function baseline(events) {
+    const k = events.at(-1)?.kind;
+    if (!k) return 'unknown';
+    if (k === 'PermissionRequest') return 'wait';
+    return finished.includes(k) || k === 'SubagentStop' ? 'done' : 'busy';
+  }
+  // Each successful read is a snapshot, not a batch of new events. Keep only
+  // the request identities that have not yet aged out, including dismissed ones.
+  class Inbox {
+    seen = new Map();
+    unread = new Map();
+    initialized = false;
+
+    update(list, now) {
+      for (const [key, until] of this.seen) if (until < now) this.seen.delete(key);
+      const active = new Set();
+      const added = [];
+      for (const row of list) {
+        if (row.state !== 'wait') continue;
+        for (const id of row.requests) {
+          const key = JSON.stringify([row.id, id]);
+          active.add(key);
+          if (this.seen.has(key)) continue;
+          this.seen.set(key, now + maxAge + 30000);
+          if (!this.initialized) continue;
+          if (!this.unread.has(row.id)) this.unread.set(row.id, new Set());
+          this.unread.get(row.id).add(key);
+          if (!added.includes(row.id)) added.push(row.id);
+        }
+      }
+      for (const [id, keys] of this.unread) {
+        for (const key of keys) if (!active.has(key)) keys.delete(key);
+        if (!keys.size) this.unread.delete(id);
+      }
+      this.initialized = true;
+      return added;
+    }
+  }
+  return {parse, classify, baseline, labels, hooks, maxAge, validLabel, Inbox};
+})();
+if (typeof module !== 'undefined') module.exports = AgentBell;

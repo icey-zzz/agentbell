@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>AgentBell · 本地会话看板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap top">
+ <div class="logo"><svg viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="13" fill="#304cea"/><path d="M14 17a7 7 0 0 1 14 0c0 7 4 7 4 11H10c0-4 4-4 4-11" fill="white"/><path d="M18 31q3 5 6 0" fill="white"/><circle cx="31" cy="10" r="5" fill="#ffb446" stroke="#304cea" stroke-width="2"/></svg>AgentBell</div>
+ <nav><button id="boardNav" class="on">会话看板</button><button id="labNav">对照实验</button></nav>
+ <button id="guide">接入说明 <span>↗</span></button>
+</div></header>
+<main class="wrap">
+<aside id="alertBar" hidden>
+ <span class="ping" aria-hidden="true">!</span><div role="status"><b id="alertTitle"></b><small id="alertInfo"></small></div>
+ <button id="jump">查看会话 →</button><button id="dismiss" aria-label="忽略这条提醒">✕</button>
+</aside>
+<section id="board">
+ <div class="intro"><div><div class="kicker" id="mode">本地演示</div>
+ <h1 id="headline"></h1><p id="desc"></p></div>
+ <div class="actions"><button class="btn ring" id="ring">模拟新提醒</button><button class="btn" id="notify" hidden>开启桌面提醒</button><button class="btn" id="reset">重置演示</button><button id="connect" class="btn main">＋ 接入本地文件</button></div></div>
+ <p id="notifyMsg" role="status" hidden></p>
+ <p id="notice" role="status" hidden></p>
+ <div class="cards" id="stats" aria-label="筛选会话"></div>
+ <div class="columns">
+  <section class="panel"><div class="panelhead"><h2 id="listTitle">全部会话</h2><button id="clear">显示全部</button></div><div id="sessions"></div></section>
+  <section class="panel detail" id="detail" aria-live="polite"></section>
+ </div>
+</section>
+<section id="lab" hidden>
+ <div class="intro"><div><div class="kicker">CONTROL / 01</div><h1>只看最后一条，够吗？</h1><p>用同一批事件对比两种规则。点击用例，检查触发判断的信号。</p></div></div>
+ <div class="scores" id="scores"></div>
+ <p class="note">这 12 个场景是人为构造的边界测试，包含正常对照。分数只描述本组用例，不代表真实准确率或其他产品的表现。</p>
+ <section class="panel" id="bench"></section>
+</section>
+<footer><span>AgentBell　/　0.2</span><span>本地处理　·　无模型调用　·　不执行授权</span></footer>
+</main>
+<dialog id="help"><div class="panelhead"><h2>接入自己的会话</h2><button id="close" aria-label="关闭">✕</button></div>
+ <div class="copy">
+ <h3>直接看进度</h3>
+ <p>选择一个或多个 Codex 会话文件（rollout-*.jsonl）。普通日志只显示轮次与进度，无法可靠识别授权请求。macOS 可在选择框里按 ⇧⌘G 前往 <code>~/.codex/sessions</code>，实际目录取决于本机配置。</p>
+ <h3>接收授权和子任务信号</h3>
+ <p>可选的 <code>hook.cjs</code> 会记录事件类型、时间与标识摘要。按 README 配置并审阅 Hook 后，选择 <code>~/.agentbell/signals.jsonl</code>。请求可能被自动处理，请回原窗口核实。看板不会代你同意或拒绝。</p>
+ <h3>本地提醒</h3>
+ <p>实时接入 Hook 文件后，新的待处理请求会显示在页内和标签标题上。可手动开启桌面提醒，点击后定位到看板里的对应会话。文件快照不会发提醒。浏览器可能限制本地文件通知或暂停后台刷新。</p>
+ <h3>读取范围</h3><p>每次最多选 8 个文件，每个仅读末尾 2 MiB。支持文件句柄的浏览器约每 3 秒复查，其他浏览器显示一次性快照。截断、写入延迟或缺失事件可能影响判断。重置或关页后停止查看。</p>
+ <button class="btn main" id="choose">选择 JSONL 文件</button>
+ </div>
+</dialog>
+<input id="files" type="file" accept=".jsonl,.ndjson" multiple hidden>
+<script src="engine.js"></script><script src="cases.js"></script><script src="alerts.js"></script><script src="app.js"></script>
+</body></html>
