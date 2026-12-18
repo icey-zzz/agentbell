@@ -1,20 +1,35 @@
 # AgentBell
 
-**One Mac menu for Codex and Claude Code.** See which session needs attention, how long it has been waiting, and where to return. No model calls, web server, or package installation.
+**Find the coding agent waiting for you.** One macOS menu brings together local Codex and Claude Code sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
 
-[中文使用说明](README.zh-CN.md) · [Verification and release criteria](VALIDATION.md) · **v0.4 alpha**
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
 ![AgentBell dashboard with six synthetic Codex and Claude Code sessions](docs/dashboard.png)
 
-## Try it in a minute
+## Quick start
 
-Open [index.html](index.html) locally for the browser demo, or double-click [AgentBell.command](AgentBell.command) on macOS. The interface currently uses Chinese labels. Keep the terminal open while the menu is running.
+Download **AgentBell-v0.4.0-alpha.4.zip** from **Releases** and extract the entire folder. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
+
+| Try it | What to open |
+| --- | --- |
+| Any desktop browser | Open the extracted [index.html](index.html) locally. Select **模拟新提醒** and follow **查看会话** to the newly flagged session. |
+| macOS menu bar | Run the command below in the extracted folder. Keep the terminal open. |
+| Live monitoring | Use Node.js 22+ and follow [Connect your agents](#connect-your-agents). |
 
 ```sh
 ./AgentBell.command --demo
 ```
 
 Look for **演示 3**. The three items include a human prompt, a possible request and a failure. Simulate an incoming prompt, a tool result and a turn ending. The count should go from 3 to 4, then back to 3. Demo mode uses fixtures and sends no desktop alerts.
+
+## Supported agents
+
+| Agent | What AgentBell sees | Important limitation |
+| --- | --- | --- |
+| Codex | Local permission requests, tool activity, turn boundaries and subagents | An authorization request may be reviewed automatically. AgentBell flags it for verification. |
+| Claude Code | Tool and subagent events, explicit permission prompts, interaction dialogs and failures | Some prompt notifications arrive after an idle delay. |
+
+Orca and iTerm2 provide routes back to a terminal. The Codex desktop link is experimental. The browser view stays local to the page. AgentBell never grants permission or types into a session.
 
 ## Connect your agents
 
