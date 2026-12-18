@@ -1,0 +1,79 @@
+'use strict';
+// Shared by the macOS script host and Node's test runner.
+const BellMenu = ((engine, examples) => {
+  const names = {wait:'待查看', busy:'进行中', unknown:'需核实', done:'已结束'};
+  const order = Object.keys(names);
+  const symbols = {wait:'bell.badge.fill',busy:'play.circle',done:'checkmark.circle',unknown:'questionmark.circle'};
+  const day = 24 * 60 * 60 * 1000;
+  const maxRows = 12;
+
+  function age(ts, now) {
+    const s = Math.floor((now-ts)/1000);
+    if (!Number.isFinite(s) || s < -30) return '时间未知';
+    if (s < 5) return '刚刚';
+    if (s < 60) return s+' 秒前';
+    return s < 3600 ? Math.floor(s/60)+' 分钟前' : Math.floor(s/3600)+' 小时前';
+  }
+
+  function decode(text, truncated = false, logName = '') {
+    const {groups, skipped, partial} = engine.parse(text);
+    // The dedicated feed accepts only hook events. Explicitly chosen logs accept only rollouts.
+    const sessions = [];
+    for (const [id,events] of groups) {
+      if (logName) {
+        if (id === 'rollout') sessions.push({id:logName, name:logName, events});
+        continue;
+      }
+      if (id === 'rollout') continue;
+      const label = events.at(-1).label || '会话';
+      sessions.push({id, name:label+' · '+id.slice(0,8), events});
+    }
+    const notes=[];
+    if (truncated) notes.push('仅读取了末尾 2 MiB');
+    if (skipped || partial) notes.push('已跳过不完整记录');
+    if (!sessions.length) notes.push(logName?'未识别到轮次事件':'没有识别到 Hook 信号');
+    return {sessions, note:notes.join(' · ')};
+  }
+
+  function combineLogs(feeds) {
+    const sessions = feeds.flatMap(f=>f.sessions);
+    const warnings = feeds.filter(f=>f.note).length;
+    return {sessions,note:'普通日志仅显示进度'+(warnings?' · '+warnings+' 个文件读取受限':'')};
+  }
+
+  // Freeze simulated time so the scenarios remain repeatable with the menu open.
+  const demoTime = 1_800_000_000_000;
+  const demoLabels = ['结算接口','订单回归','整理文档','搜索排序','索引更新'];
+  const demoButtons = ['模拟新授权请求','模拟工具返回','模拟任务结束','重置演示'];
+  function example(step) {
+    const sessions=demoLabels.map((name,i)=>({id:String(i),name,events:examples[i].events}));
+    if (step>0) {
+      const kinds = ['UserPromptSubmit','PermissionRequest','PostToolUse','Stop'];
+      const events=kinds.slice(0,step+1).map((kind,i)=>({kind,ts:demoTime-(step-i)*1000,tool:'check'}));
+      sessions.push({id:'check',name:'发布前检查',events});
+    }
+    return {sessions,note:''};
+  }
+
+  function snapshot(feed, now, inbox) {
+    const rows=[];
+    for (const {id,name,events} of feed.sessions) {
+      const x=engine.classify(events,now);
+      // Avoid filling the menu with long-finished sessions. Keep every active one.
+      if (!x.ts || now-x.ts>day) continue;
+      rows.push({id,name,...x});
+    }
+    rows.sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state) || b.ts-a.ts);
+    const counts={wait:0,busy:0,unknown:0,done:0};
+    for (const row of rows) counts[row.state]++;
+    const added=inbox.update(rows,now);
+    const state=rows[0]?.state;
+    const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') : '近 24 小时暂无信号';
+    return {rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
+      title:counts.wait ? String(counts.wait) : '',
+      symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
+  }
+  return {names,symbols,age,decode,combineLogs,snapshot,example,demoTime,demoButtons};
+})(typeof module==='undefined' ? AgentBell : require('./engine.js'),
+   typeof module==='undefined' ? scenarios : require('./cases.js'));
+if (typeof module!=='undefined') module.exports=BellMenu;

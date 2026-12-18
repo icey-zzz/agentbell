@@ -166,3 +166,53 @@ test('Only explicit, validated project labels reach the dashboard',()=>{
   const r=spawnSync(process.execPath,[path.join(__dirname,'hook.cjs'),'--config','--label','订单服务'],{encoding:'utf8'});
   assert.match(JSON.parse(r.stdout).hooks.PermissionRequest[0].hooks[0].command,/--label.*订单服务/);
 });
+
+const menu = require('./menu-model.js');
+test('Menu demo completes a full permission cycle with no replay at baseline',()=>{
+  const inbox=new Inbox();
+  const snapshots=[0,1,2,3].map(i=>menu.snapshot(menu.example(i),menu.demoTime,inbox));
+  assert.deepEqual(snapshots.map(x=>x.title),['1','2','1','1']);
+  assert.deepEqual(snapshots.map(x=>x.added),[[],['check'],[],[]]);
+  assert.equal(snapshots[3].counts.done,2);
+  assert.equal(snapshots[0].rows[0].state,'wait');
+});
+test('The native feed and manually opened logs never impersonate each other',()=>{
+  const signal=project({session_id:'abc',hook_event_name:'PermissionRequest'},now,'项目 A');
+  const raw=[JSON.stringify(signal),native('turn_started')].join('\n');
+  const feed=menu.decode(raw);
+  assert.equal(feed.sessions.length,1);
+  assert.equal(feed.sessions[0].name,'项目 A · '+signal.session.slice(0,8));
+  const picked=menu.combineLogs([menu.decode(raw,false,'日志 1'),menu.decode(native('turn_complete'),false,'日志 2')]);
+  const view=menu.snapshot(picked,now,new Inbox());
+  assert.deepEqual(view.counts,{wait:0,busy:1,unknown:0,done:1});
+  assert.equal(view.title,'');
+});
+test('Counts and priority survive the twelve visible row limit',()=>{
+  const log=[];
+  for(let i=0;i<14;i++){
+    log.push(project({session_id:'s'+i,hook_event_name:'UserPromptSubmit'},now));
+  }
+  log.push(project({session_id:'help',hook_event_name:'PermissionRequest'},now-2000));
+  log.push(project({session_id:'ancient',hook_event_name:'Stop'},now-86400001));
+  const view=menu.snapshot(menu.decode(log.map(r=>JSON.stringify(r)).join('\n')),now,new Inbox());
+  assert.equal(view.hidden,3);
+  assert.equal(view.rows.length,12);
+  assert.equal(view.rows[0].state,'wait');
+  assert.equal(view.counts.busy,14);
+  assert.equal(view.counts.done,0);
+});
+test('Time alone changes the status of a cached pending request',()=>{
+  const feed=menu.decode(JSON.stringify(project({session_id:'test',hook_event_name:'PermissionRequest'},now)));
+  const inbox=new Inbox();
+  assert.equal(menu.snapshot(feed,now,inbox).counts.wait,1);
+  assert.equal(menu.snapshot(feed,now+120001,inbox).counts.unknown,1);
+});
+test('A damaged log cannot hide healthy ones or disclose raw contents',()=>{
+  const damaged=menu.decode('bad\n{"contents":"private message"',true,'日志 1');
+  const good=menu.decode(native('turn_started'),false,'日志 2');
+  const view=menu.snapshot(menu.combineLogs([damaged,good]),now,new Inbox());
+  assert.equal(view.rows.length,1);
+  assert.equal(view.counts.busy,1);
+  assert.match(view.note,/1 个文件读取受限/);
+  assert.doesNotMatch(JSON.stringify(view),/private message/);
+});

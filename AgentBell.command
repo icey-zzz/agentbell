@@ -1,0 +1,16 @@
+#!/bin/sh
+# Run plain JavaScript in the built-in macOS script host. No install or build.
+set -eu
+case "${1-}" in
+  ''|--demo|--self-test) ;;
+  *) echo 'Usage: ./AgentBell.command [--demo | --self-test]' >&2; exit 2 ;;
+esac
+if [ "$(uname -s)" != Darwin ]; then
+  echo 'The menu bar needs macOS. Open index.html for the browser dashboard.' >&2
+  exit 1
+fi
+cd -P "$(dirname "$0")"
+if [ "${1-}" != --self-test ]; then
+  echo 'AgentBell · 点击菜单栏的铃铛查看会话。保留这个窗口，选择「退出 AgentBell」或按 Ctrl+C 结束。'
+fi
+cat engine.js cases.js menu-model.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}"

@@ -1,0 +1,296 @@
+// JavaScript for Automation entrypoint. AgentBell.command prepends the shared modules.
+ObjC.import('Cocoa');
+
+function createReader(path, logName = '') {
+  const fm = $.NSFileManager.defaultManager;
+  const limit = 2 * 1024 * 1024;
+  let key, feed;
+
+  function read() {
+    if (!fm.fileExistsAtPath(path)) {
+      key = feed = null;
+      return {sessions:[],note:logName?'文件已移走':'等待接入 · 尚未发现 signals.jsonl'};
+    }
+    const attrs = fm.attributesOfItemAtPathError(path,null);
+    if (!ObjC.unwrap(attrs) || ObjC.unwrap(attrs.fileType) !== 'NSFileTypeRegular')
+      throw Error('Expected a regular file');
+    const size = Number(attrs.fileSize);
+    const stamp = [attrs.fileSystemFileNumber,size,attrs.fileModificationDate.timeIntervalSince1970].join('/');
+    if (key === stamp && feed) return feed;
+
+    const fd = $.NSFileHandle.fileHandleForReadingAtPath(path);
+    if (!ObjC.unwrap(fd)) throw Error('Could not open feed');
+    let data;
+    try {
+      // Include a byte of look-behind so a line at the exact boundary is retained.
+      const off = Math.max(0,size-limit-1);
+      fd.seekToFileOffset(off);
+      data = fd.readDataOfLength(size-off);
+      if (Number(data.length) !== size-off) throw Error('File changed during read');
+    } finally { fd.closeFile; }
+    if (size > limit) {
+      const lf = $('\n').dataUsingEncoding($.NSUTF8StringEncoding);
+      const range = data.rangeOfDataOptionsRange(lf,0,$.NSMakeRange(0,data.length));
+      const start = range.length ? Number(range.location)+1 : Number(data.length);
+      data = data.subdataWithRange($.NSMakeRange(start,data.length-start));
+    }
+    const text = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,$.NSUTF8StringEncoding));
+    if (typeof text !== 'string') throw Error('Invalid UTF-8');
+    feed = BellMenu.decode(text,size>limit,logName);
+    key = stamp;
+    return feed;
+  }
+  return read;
+}
+
+function run(argv) {
+  const root = argv[0], testing = argv[1] === '--self-test';
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  const bar = $.NSStatusBar.systemStatusBar;
+  const item = bar.statusItemWithLength($.NSVariableStatusItemLength);
+  const scratch = testing ? ObjC.unwrap($.NSTemporaryDirectory()) + 'agentbell-' +
+    ObjC.unwrap($.NSUUID.UUID.UUIDString) + '.jsonl' : '';
+  const file = testing ? scratch : ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/signals.jsonl';
+  const read = createReader(file);
+  let inbox = new AgentBell.Inbox(), demo = argv[1] === '--demo', step = 0;
+  let alerts = false, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
+  let target, logs = [], testQuit = false, didQuit = false;
+
+  function image(name, description) {
+    const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,description);
+    if (!ObjC.unwrap(img)) return null;
+    img.template = true;
+    return img;
+  }
+  function menu() {
+    const m = $.NSMenu.alloc.initWithTitle('AgentBell');
+    m.autoenablesItems = false;
+    return m;
+  }
+  function entry(m, label, action, icon) {
+    const e = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(label,action || null,'');
+    if (action) e.target = target;
+    e.enabled = !!action;
+    if (icon) e.image = image(icon,label);
+    m.addItem(e);
+    return e;
+  }
+  function draw(view,now) {
+    const prefix = demo ? '演示 ' : '';
+    const mode = demo ? '演示模式' : logs.length ? '所选日志' : '本地信号';
+    const title = (prefix+view.title).trim();
+    const stamp = JSON.stringify([mode,step,alerts,warning,view.summary,view.note,
+      view.rows.map(r=>[r.id,r.name,r.state,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
+    if (stamp === previous) return;
+    const m = menu();
+    const desc = mode+' · '+view.summary;
+    const button = item.button;
+    button.image = image(view.symbol,'AgentBell');
+    button.imagePosition = $.NSImageLeft;
+    button.title = title ? ' '+title : '';
+    button.toolTip = 'AgentBell · '+desc;
+    entry(m,'AgentBell   /   '+mode+(demo?'':' · 近 24 小时'));
+    entry(m,view.summary);
+    if (view.note) entry(m,view.note);
+    if (warning) entry(m,warning);
+    if (view.rows.length) m.addItem($.NSMenuItem.separatorItem);
+    for (const r of view.rows) {
+      const row = entry(m,BellMenu.names[r.state]+'    '+r.name,null,BellMenu.symbols[r.state]);
+      const sub = menu();
+      entry(sub,r.reason);
+      sub.addItem($.NSMenuItem.separatorItem);
+      for (const e of r.history.slice().reverse()) {
+        entry(sub,AgentBell.labels[e.kind]+'    '+BellMenu.age(e.ts,now));
+      }
+      row.enabled = true;
+      row.submenu = sub;
+    }
+    if (view.hidden) entry(m,'另有 '+view.hidden+' 个会话未展开');
+    m.addItem($.NSMenuItem.separatorItem);
+    if (demo) entry(m,BellMenu.demoButtons[step],'advance:','forward.end');
+    else {
+      if (!logs.length) entry(m,alerts?'关闭桌面提醒':'开启桌面提醒','toggleAlerts:',alerts?'bell.slash':'bell');
+      entry(m,'立即刷新','refresh:','arrow.clockwise');
+    }
+    entry(m,'选择 Codex 日志…','choose:','doc.text');
+    if (logs.length || demo) entry(m,'返回本地信号','local:','arrow.uturn.left');
+    if (!demo) entry(m,'试用模拟会话','demo:','arrow.left.arrow.right');
+    entry(m,'打开网页版演示','openBoard:','safari');
+    entry(m,'接入说明','guide:','questionmark.circle');
+    m.addItem($.NSMenuItem.separatorItem);
+    entry(m,'退出 AgentBell','quit:','power');
+    item.menu = m;
+    previous = stamp;
+  }
+  function notify() {
+    if (testing) { simulatedAlerts++; return; }
+    try {
+      const host = Application.currentApplication();
+      host.includeStandardAdditions = true;
+      host.displayNotification('有新的授权请求，请在原会话中核实。',{withTitle:'AgentBell'});
+    } catch {
+      alerts = false;
+      warning = '桌面提醒不可用，请查看菜单栏';
+    }
+  }
+  function refresh() {
+    const now = demo ? BellMenu.demoTime : Date.now();
+    let feed;
+    try {
+      if (demo) feed = BellMenu.example(step);
+      else if (logs.length) {
+        feed=BellMenu.combineLogs(logs.map(reader=>{
+          try { return reader(); }
+          catch { return {sessions:[],note:'无法读取'}; }
+        }));
+      } else feed=read();
+    }
+    catch {
+      feed = {sessions:[],note:'读取失败 · 请检查信号文件权限与格式'};
+      inbox = new AgentBell.Inbox();
+    }
+    current = BellMenu.snapshot(feed,now,inbox);
+    if (!demo && !logs.length && alerts && current.added.length) notify();
+    draw(current,now);
+  }
+  function switchSource(useDemo, paths = []) {
+    demo = useDemo;
+    logs = paths.map((file,i)=>{
+      const filename = file.split('/').pop();
+      const suffix = filename.match(/^rollout-.*([0-9a-f]{8})\.jsonl$/i);
+      return createReader(file,'日志 '+(i+1)+(suffix?' · '+suffix[1]:''));
+    });
+    step = 0;
+    alerts = false;
+    warning = '';
+    inbox = new AgentBell.Inbox();
+    refresh();
+  }
+  function choose() {
+    const panel = $.NSOpenPanel.openPanel;
+    panel.canChooseDirectories = false;
+    panel.canChooseFiles = true;
+    panel.allowsMultipleSelection = true;
+    panel.allowedFileTypes = ['jsonl'];
+    panel.showsHiddenFiles = true;
+    panel.message = '选择 1 至 8 份 Codex 会话日志。只在本地查看进度，不会发起授权。';
+    panel.prompt = '查看进度';
+    if (testing) {
+      if (Number($.NSModalResponseOK)!==1) throw Error('Unexpected open panel result flag');
+      switchSource(false,[scratch]);
+      return;
+    }
+    app.activateIgnoringOtherApps(true);
+    if (Number(panel.runModal) !== Number($.NSModalResponseOK)) return;
+    const urls=panel.URLs;
+    if (!urls.count || urls.count>8) {
+      warning='一次最多 8 份日志，已保留当前来源';
+      refresh();
+      return;
+    }
+    const paths=[];
+    for(let i=0;i<urls.count;i++) paths.push(ObjC.unwrap(urls.objectAtIndex(i).path));
+    switchSource(false,paths);
+  }
+  function advance() {
+    step = (step+1) % BellMenu.demoButtons.length;
+    if (!step) inbox = new AgentBell.Inbox();
+    refresh();
+  }
+  function quit() {
+    // stop() takes effect after AppKit receives the next event. Wake the run
+    // loop even if the user does not move the mouse after choosing Quit.
+    didQuit = true;
+    app.stop(null);
+    const wake = $.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
+      $.NSEventTypeApplicationDefined,$.NSMakePoint(0,0),0,0,0,null,0,0,0);
+    app.postEventAtStart(wake,true);
+  }
+  function openFile(name) {
+    if (!testing) $.NSWorkspace.sharedWorkspace.openURL($.NSURL.fileURLWithPath(root+'/'+name));
+  }
+  const method = fn => ({types:['void',['id']],implementation:fn});
+  ObjC.registerSubclass({
+    name:'AgentBellMenuActions',superclass:'NSObject',methods:{
+      'tick:':method(function(){
+        ticks++;
+        if (testing && testQuit) {
+          item.menu.performActionForItemAtIndex(item.menu.indexOfItemWithTitle('退出 AgentBell'));
+        } else if (!demo) refresh();
+      }),
+      'refresh:':method(refresh),
+      'toggleAlerts:':method(function(){ refresh(); alerts=!alerts; warning=''; refresh(); }),
+      'advance:':method(advance), 'choose:':method(function(){
+        try { choose(); }
+        catch { warning='无法打开日志，已保留当前来源'; refresh(); }
+      }),
+      'local:':method(function(){switchSource(false);}),
+      'demo:':method(function(){switchSource(true);}),
+      'openBoard:':method(function(){openFile('index.html');}),
+      'guide:':method(function(){openFile('README.md');}),
+      'quit:':method(quit)
+    }
+  });
+  target = $.AgentBellMenuActions.alloc.init;
+  function selfTest() {
+    const assert = (ok,desc) => { if (!ok) throw Error('AgentBell: '+desc); };
+    const click = title => {
+      const i = Number(item.menu.indexOfItemWithTitle(title));
+      assert(i>=0,'missing menu action '+title);
+      item.menu.performActionForItemAtIndex(i);
+    };
+    const lines = [];
+    function signal(kind,pad='') {
+      lines.push(JSON.stringify({agentbell:1,kind,session:'012345abcdef',label:'测试',ts:Date.now()}));
+      const text = pad + lines.join('\n')+'\n';
+      assert($(text).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary fixture');
+    }
+    assert(current.note.includes('等待接入'),'missing feed');
+    click('试用模拟会话');
+    assert(current.title==='1' && current.rows.length===5,'demo scenes');
+    click('模拟新授权请求');
+    assert(current.title==='2','new request');
+    click('模拟工具返回');
+    assert(current.title==='1','tool result');
+    click('模拟任务结束');
+    assert(current.counts.done===2,'task ended');
+    signal('PermissionRequest');
+    click('返回本地信号');
+    assert(current.title==='1' && !current.added.length,'no replay on attach');
+    click('开启桌面提醒');
+    signal('PostToolUse');
+    click('立即刷新');
+    assert(current.counts.busy===1 && simulatedAlerts===0,'resolved');
+    signal('PermissionRequest');
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.45));
+    assert(ticks>0 && simulatedAlerts===1 && current.title==='1','poll and deduplicate');
+    assert(ObjC.unwrap(item.button.title).trim()==='1','actual status button count');
+    assert(item.menu.itemAtIndex(3).submenu.numberOfItems>=3,'session details');
+    signal('Stop','中'.repeat(720000)+'\n');
+    click('立即刷新');
+    assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');
+    click('关闭桌面提醒');
+    assert(!alerts,'toggle off');
+    const log = JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'task_started'}});
+    assert($(log).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary rollout');
+    click('选择 Codex 日志…');
+    assert(current.counts.busy===1 && current.rows[0].name==='日志 1','rollout selection');
+    assert(Number(item.menu.indexOfItemWithTitle('开启桌面提醒'))===-1,'progress-only mode');
+    testQuit = true;
+    app.run;
+    assert(didQuit,'actual run loop and Quit');
+    return 'PASS AgentBell macOS · menu actions, timer, hook feed, dedup, bounded UTF-8, rollout import, simulated notification, Quit';
+  }
+  try {
+    refresh();
+    timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
+      testing ? 0.1 : 3,target,'tick:',null,true);
+    if (testing) return selfTest();
+    app.run;
+  } finally {
+    if (timer) timer.invalidate;
+    bar.removeStatusItem(item);
+    if (testing) $.NSFileManager.defaultManager.removeItemAtPathError(scratch,null);
+  }
+}

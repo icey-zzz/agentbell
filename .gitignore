@@ -1,0 +1,6 @@
+.DS_Store
+# Local feeds and session exports may contain private information.
+*.jsonl
+*.ndjson
+# Generated hook commands reference paths on this machine.
+.codex/hooks.json
