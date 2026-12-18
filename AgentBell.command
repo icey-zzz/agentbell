@@ -13,4 +13,10 @@ cd -P "$(dirname "$0")"
 if [ "${1-}" != --self-test ]; then
   echo 'AgentBell · 点击菜单栏的铃铛查看会话。保留这个窗口，选择「退出 AgentBell」或按 Ctrl+C 结束。'
 fi
-cat engine.js cases.js menu-model.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}"
+node_bin=$(command -v node || true)
+if [ -z "$node_bin" ]; then
+  for bin in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$bin" ]; then node_bin=$bin; break; fi
+  done
+fi
+cat engine.js cases.js menu-model.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}" "$node_bin"

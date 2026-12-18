@@ -26,7 +26,7 @@ const BellMenu = ((engine, examples) => {
       }
       if (id === 'rollout') continue;
       const label = events.at(-1).label || '会话';
-      sessions.push({id, name:label+' · '+id.slice(0,8), events});
+      sessions.push({id, source:events[0].source, name:label+' · '+id.split(':').pop().slice(0,8), events});
     }
     const notes=[];
     if (truncated) notes.push('仅读取了末尾 2 MiB');

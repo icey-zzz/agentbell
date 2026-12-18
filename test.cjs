@@ -68,19 +68,15 @@ test('Hook output is pseudonymous, ignores unsupported hooks and isolates sessio
   assert.doesNotMatch(JSON.stringify(a),/private/);
   const sessions=parse([a,b].map(x=>JSON.stringify(x)).join('\n')).groups;
   assert.equal(sessions.size,2);
-  assert.equal(classify(sessions.get(a.session),now).state,'wait');
-  assert.equal(classify(sessions.get(b.session),now).state,'done');
+  assert.equal(classify(sessions.get('codex:'+a.session),now).state,'wait');
+  assert.equal(classify(sessions.get('codex:'+b.session),now).state,'done');
 });
 test('Collector accepts stdin, never returns a decision, writes a reloadable local feed',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agentbell-test-'));
   const file=path.join(dir,'.agentbell','signals.jsonl');
   const run=(args,input)=>spawnSync(process.execPath,[path.join(__dirname,'hook.cjs'),...args],
     {env:{...process.env,HOME:dir},encoding:'utf8',input});
-  t.after(()=>{
-    if(fs.existsSync(file))fs.unlinkSync(file);
-    if(fs.existsSync(path.dirname(file)))fs.rmdirSync(path.dirname(file));
-    fs.rmdirSync(dir);
-  });
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const config=JSON.parse(run(['--config'],'').stdout);
   assert.deepEqual(Object.keys(config.hooks),hooks);
   assert.equal(fs.existsSync(file),false);
@@ -155,12 +151,15 @@ test('No alert for already resolved requests between two observations',()=>{
 });
 test('Only explicit, validated project labels reach the dashboard',()=>{
   const raw={hook_event_name:'PermissionRequest',session_id:'id',cwd:'/Users/someone/private-project',label:'untrusted'};
+  const {displayName}=require('./adapters.cjs');
+  assert.equal(displayName(raw,{}),'');
+  assert.equal(displayName(raw,{label:'订单服务'}),'订单服务');
+  assert.equal(displayName(raw,{label:'/Users/person'}),'');
+  assert.equal(displayName(raw,{label:'a'.repeat(33)}),'');
+  assert.equal(displayName(raw,{project:true}),'private-project');
   assert.equal(project(raw,now).label,undefined);
-  assert.equal(project(raw,now,'订单服务').label,'订单服务');
-  assert.equal(project(raw,now,'/Users/person').label,undefined);
-  assert.equal(project(raw,now,'a'.repeat(33)).label,undefined);
-  const e=project(raw,now,'项目 One');
-  const readLabel=v=>parse(JSON.stringify(v)).groups.get(e.session)[0].label;
+  const e={...project(raw,now),agentbell:1,label:'项目 One'};
+  const readLabel=v=>parse(JSON.stringify(v)).groups.get('codex:'+e.session)[0].label;
   assert.equal(readLabel(e),'项目 One');
   assert.equal(readLabel({...e,label:'<img>'}),undefined);
   const r=spawnSync(process.execPath,[path.join(__dirname,'hook.cjs'),'--config','--label','订单服务'],{encoding:'utf8'});
@@ -177,7 +176,7 @@ test('Menu demo completes a full permission cycle with no replay at baseline',()
   assert.equal(snapshots[0].rows[0].state,'wait');
 });
 test('The native feed and manually opened logs never impersonate each other',()=>{
-  const signal=project({session_id:'abc',hook_event_name:'PermissionRequest'},now,'项目 A');
+  const signal={...project({session_id:'abc',hook_event_name:'PermissionRequest'},now),agentbell:1,label:'项目 A'};
   const raw=[JSON.stringify(signal),native('turn_started')].join('\n');
   const feed=menu.decode(raw);
   assert.equal(feed.sessions.length,1);

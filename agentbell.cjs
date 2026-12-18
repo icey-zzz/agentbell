@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+'use strict';
+const {adapters}=require('./adapters.cjs');
+const {plan,apply,doctor}=require('./settings.cjs');
+const {validLabel}=require('./engine.js');
+
+function main(args) {
+  const action=args.shift()||'doctor';
+  const json=args.includes('--json');
+  const report=(data,message)=>console.log(json?JSON.stringify(data):message);
+  const options={};
+  let source,token;
+  while(args.length) {
+    const flag=args.shift();
+    if(flag==='--json') continue;
+    if(flag==='--source' && Object.hasOwn(adapters,args[0])) source=args.shift();
+    else if(flag==='--apply' && /^[a-f0-9]{64}$/.test(args[0])) token=args.shift();
+    else if(flag==='--project') options.project=true;
+    else if(flag==='--label' && validLabel(args[0])) options.label=args.shift();
+    else throw Error('Invalid option');
+  }
+  if(action==='doctor') {
+    const rows=(source?[source]:Object.keys(adapters)).map(doctor);
+    report(rows,rows.map(x=>adapters[x.source].name+' · '+(x.installed?'检测到安装':'未检测到安装')+' · '+x.state+
+      (x.last?' · '+new Date(x.last).toLocaleString():'')+(x.orca?' · 已有 Orca Hook':'')).join('\n'));
+    return;
+  }
+  if(!source || (options.label && options.project)) throw Error('Select a source');
+  if(token) {
+    const changed=apply(source,action,options,token);
+    report({changed},changed?'配置已更新，请重新打开会话并检查宿主信任设置。':'无需更改。');
+    return;
+  }
+  const change=plan(source,action,options);
+  const {changed,added,removed}=change;
+  const command=change.desired.UserPromptSubmit?.[0].hooks[0].command;
+  const summary=[adapters[source].name+' · '+change.p,
+    removed.length?'− '+removed.join(', '):'',
+    added.length?'＋ '+added.join(', '):'',
+    added.length?command:'',
+    changed?'仅变更上列 AgentBell Hook。已存在的配置会先备份。':'无需更改。'
+  ].filter(Boolean).join('\n');
+  report({changed,summary,token:change.token},summary+(changed?'\n确认后以相同参数追加 --apply '+change.token:''));
+}
+if(require.main===module) {
+  try {main(process.argv.slice(2));}
+  catch {
+    console.error('操作未完成，请检查配置格式、权限、重复接入或预览后发生的变更。请重新预览。\nnode agentbell.cjs doctor | setup | uninstall --source codex|claude [--project | --label NAME] [--apply HASH]');
+    process.exitCode=1;
+  }
+}
+module.exports={main};

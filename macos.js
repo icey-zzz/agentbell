@@ -57,6 +57,66 @@ function run(argv) {
   let alerts = false, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
   let target, logs = [], testQuit = false, didQuit = false;
 
+  // Pass arguments directly to Node. No shell evaluation or access to host settings in demo/self-test.
+  const node=argv[2];
+  function helper(args) {
+    if (!node || testing || demo) throw Error('Unavailable');
+    const task=$.NSTask.alloc.init;
+    task.launchPath=node;
+    task.arguments=[root+'/agentbell.cjs',...args,'--json'];
+    const pipe=$.NSPipe.pipe;
+    task.standardOutput=pipe;
+    task.standardError=$.NSFileHandle.fileHandleWithNullDevice;
+    task.launch;
+    const bytes=pipe.fileHandleForReading.readDataToEndOfFile;
+    task.waitUntilExit;
+    if(Number(task.terminationStatus)!==0) throw Error('Unavailable');
+    return JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(bytes,$.NSUTF8StringEncoding)));
+  }
+  function dialog(title,body,buttons=['知道了']) {
+    app.activateIgnoringOtherApps(true);
+    const alert=$.NSAlert.alloc.init;
+    alert.messageText=title;
+    alert.informativeText=body;
+    for(const label of buttons) alert.addButtonWithTitle(label);
+    return Number(alert.runModal)-1000;
+  }
+  function onboarding(first=false) {
+    if(testing || demo) return;
+    if(!node) {
+      if(!first) dialog('需要 Node.js 22+','连接 Agent 需要 Node。仍可试用演示或查看手选日志。');
+      return;
+    }
+    try {
+      const hosts=helper(['doctor']);
+      if(first && hosts.some(h=>h.active)) return;
+      const summary=hosts.map(h=>(h.source==='codex'?'Codex':'Claude Code')+'   ·   '+
+        (h.installed?'已检测到':'未检测到')+'   ·   '+h.state+
+        (h.last?'\n最近采集于 '+new Date(h.last).toLocaleString():'')).join('\n\n');
+      const choice=dialog('AgentBell   /   '+(first?'接入你的第一个 Agent':'接入与诊断'),
+        summary+(hosts.some(h=>h.orca)?'\n\n✓ 已有 Orca 配置，会一并保留。':'')+
+        '\n\n选择一个来源预览设置。仅在确认后更改。',['关闭','Codex','Claude Code']);
+      if(choice<=0 || !hosts[choice-1]) return;
+      const host=hosts[choice-1];
+      if(host.error) {dialog('无法读取配置','请检查 JSON 格式、目录和文件权限。');return;}
+      const command=host.active?'uninstall':'setup';
+      const args=[command,'--source',host.source];
+      if(!host.active) {
+        const label=dialog('如何显示项目？','仅存于本机定位记录，不会进入信号文件或桌面通知。',['匿名编号','显示目录名','取消']);
+        if(label===1) args.push('--project');
+        else if(label!==0) return;
+      }
+      const plan=helper(args);
+      if(!plan.changed) {dialog('无需更改',plan.summary);return;}
+      if(dialog('确认配置差异',plan.summary,['取消',host.active?'卸载 AgentBell Hook':'开始接入'])!==1) return;
+      helper([...args,'--apply',plan.token]);
+      dialog('设置已更新',host.active?'已移除本次安装的 Hook。新开会话后生效。':
+        '请重新打开会话，按宿主提示审核 Hook。Codex 可用 /hooks 检查信任状态。收到首条事件后回到「接入与诊断」核对。');
+      refresh();
+    } catch {
+      dialog('接入未完成','请检查 Node、配置语法、手动接入或预览后的更改。可在终端执行 node agentbell.cjs doctor。');
+    }
+  }
   function image(name, description) {
     const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,description);
     if (!ObjC.unwrap(img)) return null;
@@ -117,6 +177,7 @@ function run(argv) {
     if (logs.length || demo) entry(m,'返回本地信号','local:','arrow.uturn.left');
     if (!demo) entry(m,'试用模拟会话','demo:','arrow.left.arrow.right');
     entry(m,'打开网页版演示','openBoard:','safari');
+    if(!demo) entry(m,'接入与诊断…','setup:','gearshape');
     entry(m,'接入说明','guide:','questionmark.circle');
     m.addItem($.NSMenuItem.separatorItem);
     entry(m,'退出 AgentBell','quit:','power');
@@ -228,6 +289,7 @@ function run(argv) {
       'local:':method(function(){switchSource(false);}),
       'demo:':method(function(){switchSource(true);}),
       'openBoard:':method(function(){openFile('index.html');}),
+      'setup:':method(function(){onboarding();}),
       'guide:':method(function(){openFile('README.md');}),
       'quit:':method(quit)
     }
@@ -287,6 +349,7 @@ function run(argv) {
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
       testing ? 0.1 : 3,target,'tick:',null,true);
     if (testing) return selfTest();
+    if(!demo) onboarding(true);
     app.run;
   } finally {
     if (timer) timer.invalidate;

@@ -8,10 +8,12 @@ const AgentBell = (() => {
     PreCompact: '开始压缩上下文', PostCompact: '上下文压缩结束',
     SubagentStart: '子任务启动', SubagentStop: '子任务结束',
     Stop: '主任务停止输出', Interrupt: '本轮被中断', SessionEnd: '会话已关闭',
+    PermissionPrompt: '已出现授权提示', InputPrompt: '已出现交互提示', ElicitationResult:'交互已回应',
+    StopFailure:'本轮执行失败', PostToolUseFailure:'工具执行失败',
     task_started: '本轮开始', task_complete: '本轮结束', turn_aborted: '本轮中断',
     item_completed: '记录新进度', token_count: '用量更新'
   };
-  const hooks = Object.keys(labels).filter(k => /^[A-Z]/.test(k));
+  const hooks = Object.keys(labels).filter(k => /^[A-Z]/.test(k) && !['PermissionPrompt','InputPrompt','ElicitationResult','StopFailure','PostToolUseFailure'].includes(k));
   const finished = ['Stop', 'Interrupt', 'SessionEnd', 'task_complete', 'turn_aborted'];
   const maxAge = 120000;
   // A public display name must be provided explicitly, never inferred from cwd.
@@ -33,12 +35,16 @@ const AgentBell = (() => {
         continue;
       }
       let e, key;
-      if (row?.agentbell === 1 && hooks.includes(row.kind)) {
+      if (row?.agentbell === 1 && hooks.includes(row.kind) ||
+          row?.agentbell === 2 && ['codex','claude'].includes(row.source) &&
+          (hooks.includes(row.kind) || row.source==='claude' && /^[A-Z]/.test(row.kind) && Object.hasOwn(labels,row.kind))) {
         if (typeof row.session !== 'string' || !/^[0-9a-f]{12}$/.test(row.session)) { skipped++; continue; }
         const id = v => typeof v === 'string' && /^[a-f0-9]{12}$/.test(v) ? v : '';
-        key = row.session;
-        e = { kind: row.kind, ts: row.ts, agent: id(row.agent), turn: id(row.turn), tool: id(row.tool) };
-        if (validLabel(row.label)) e.label = row.label;
+        const source = row.agentbell===1 ? 'codex' : row.source;
+        key = source+':'+row.session;
+        e = { source, kind: row.kind, ts: row.ts, agent: id(row.agent), turn: id(row.turn), tool: id(row.tool),
+          call:id(row.call),request:id(row.request) };
+        if (row.agentbell===1 && validLabel(row.label)) e.label = row.label;
       } else if (row?.type === 'event_msg') {
         const p = row.payload;
         let kind = p?.type;

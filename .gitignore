@@ -4,3 +4,8 @@
 *.ndjson
 # Generated hook commands reference paths on this machine.
 .codex/hooks.json
+
+# Private settings, routing and backups
+.agentbell/
+.claude/settings*.json
+*.bak
