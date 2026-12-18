@@ -1,92 +1,68 @@
 # AgentBell
 
-See which coding session might need you. Local, read-only dashboard for Codex signals. No npm install, server, or model calls.
+**One Mac menu for Codex and Claude Code.** See which session needs attention, how long it has been waiting, and where to return. No model calls, web server, or package installation.
 
-开了五个编程会话，先看哪个？AgentBell 把出现授权请求的会话排到最前面。点开一行，你能看到它为什么这样判断。
+[中文使用说明](README.zh-CN.md) · [Verification and release criteria](VALIDATION.md) · **v0.4 alpha**
 
-## macOS 菜单栏 · v0.3
+![AgentBell dashboard with six synthetic Codex and Claude Code sessions](docs/dashboard.png)
 
-双击 [AgentBell.command](./AgentBell.command) 启动。脚本使用系统自带的 JavaScript for Automation 和 AppKit，不需要 Homebrew、Node.js 或浏览器。保留启动时的终端窗口。点击菜单栏的图标查看详情，选择「退出 AgentBell」结束。不会安装登录项或修改 Codex 配置。
+## Try it in a minute
 
-第一次建议在本目录运行演示，演示模式不会读取真实会话。
+Open [index.html](index.html) locally for the browser demo, or double-click [AgentBell.command](AgentBell.command) on macOS. The interface currently uses Chinese labels. Keep the terminal open while the menu is running.
 
 ```sh
 ./AgentBell.command --demo
 ```
 
-菜单栏先显示「演示 1」。依次点「模拟新授权请求」「模拟工具返回」「模拟任务结束」，数字应从 1 变到 2，再回到 1。数字代表可能需要你查看的会话数。将鼠标移到某个会话上，可以查看判定理由和最近 6 条信号。
+Look for **演示 3**. The three items include a human prompt, a possible request and a failure. Simulate an incoming prompt, a tool result and a turn ending. The count should go from 3 to 4, then back to 3. Demo mode uses fixtures and sends no desktop alerts.
 
-| 来源 | 操作 | 能看到什么 |
-| --- | --- | --- |
-| 所选日志 | 菜单中选「选择 Codex 日志…」，打开 1 到 8 个 `rollout-*.jsonl` | 轮次进度、中断和结束。普通日志没有可靠的授权信号 |
-| 本地信号 | 启动默认进入，或选「返回本地信号」 | 查看下文的 Hook 写入的 `~/.agentbell/signals.jsonl`，支持授权、子任务和压缩事件 |
-| 演示 | 选「试用模拟会话」 | 在内存中练习，不会发桌面通知 |
+## Connect your agents
 
-- macOS 选择文件时可按 ⇧⌘G 前往 `~/.codex/sessions`。只读取选中的文件，不会扫描整个目录。重启后不会记住选择。
-- 约每 3 秒复查一次，单个文件限末尾 2 MiB，优先显示最近 24 小时内有信号的前 12 个会话。截断可能漏掉上下文。菜单栏统计包含未展开的会话。长时间没有信号的活动会话会转入「需核实」。
-- 本地信号模式下可以手动开启桌面提醒，首次读取和重复刷新不会重发旧请求。菜单栏弹窗只有通用文案，不含项目名、路径或聊天内容。系统通知设置或专注模式可能影响实际送达。切换来源会关闭桌面提醒。若同时使用网页版，建议只在一端开启通知。
-- 「打开网页版演示」会打开独立页面。菜单与网页不共享文件授权、会话备注或通知状态。演示和菜单栏不依赖 Node，采集 Hook 和运行下文的 Node 测试需要 Node。
-- 可在本目录运行 `./AgentBell.command --self-test`。它会短暂创建原生菜单，用临时合成文件验证状态、定时器、菜单操作和退出。文件选择和桌面消息用测试输入替代。原生功能已在 macOS 26.5.2 测试，其他版本尚未验证。
+1. Run `./AgentBell.command` with Node.js 22+ installed. Select **接入与诊断** (connections) and choose a host. The demo and manually selected Codex logs also work without Node.
+2. Choose anonymous numbering or opt into project folder names. Review the file, command and events. Click **开始接入** to apply. Repeat for the other host. Existing Orca hooks stay in place.
+3. Start a fresh session. Review the command and trust it in the host if required. For local Codex, use `/hooks`. A configured hook can still be awaiting trust. Check **接入与诊断** after submitting a task to verify recent delivery.
+4. Select a row to inspect its last six events. Use **回到会话** to request focus, **1 分钟后提醒** to snooze, or **本次忽略** to dismiss the current requests. None of these actions answers a prompt. Use **全部会话** for overflow beyond twelve rows.
 
-## 网页版一分钟体验
-
-1. 用浏览器打开同目录的 [index.html](./index.html)。默认显示 5 个模拟会话。静态页面直接运行，不用安装依赖。
-2. 点「模拟新提醒」，再点页顶的「查看会话」。即使你已筛选别的状态，看板也会选中「发布前检查」。点「模拟工具返回」观察变化。演示不会申请系统权限。
-3. 选「结算接口重构」，点「模拟工具返回」，观察提醒消失。接着选「订单回归测试」，主任务已停止，子任务还在执行。模拟子任务结束，整组才会变成已结束。
-4. 打开「对照实验」，逐行检查只看最后一条事件与跟踪整段状态的差别。所有模拟操作都局限于页面内存。重置演示可以从头再试。
-
-## 网页版输入
-
-| 输入 | 适合查看 | 局限 |
-| --- | --- | --- |
-| 手动选择 Codex 的 rollout JSONL | 最近一轮开始、进度、结束或中断 | 普通日志无法可靠识别授权和子任务 |
-| 选配的 AgentBell 信号文件 | 授权请求、工具返回、子任务起止、压缩和停止 | 安装后才有信号，依赖宿主版本和事件投递 |
-
-**普通文件**　点「接入本地文件」，选择一个或多个 rollout-*.jsonl。macOS 可以在文件选择器中用 ⇧⌘G 前往 `~/.codex/sessions`。不同安装的目录和格式可能不同。页面只识别部分 `event_msg` 元数据。不要把同一会话的两种来源一起选，它们会分开显示。
-
-**刷新方式**　支持文件句柄的浏览器会尝试每 3 秒复查，其他浏览器只读一次，以页头标识为准。每次最多 8 个文件，每个只取末尾 2 MiB。可在详情中设置备注名，仅在当前连接期间有效。断开或关闭页面会停止查看，单独配置的 Hook 仍会写入。
-
-## 网页版提醒规则
-
-- 第一次成功读取建立基线。现有请求照常列出，后续只提醒新增且仍待处理的请求。同一会话的多个未读请求合并在一行。工具返回、本轮停止或信号过期后，提醒会随下一次刷新撤回。
-- 标签页标题显示待查看会话数。页内「查看会话」清掉筛选并定位到该会话的证据，不切换到外部应用。忽略提醒不会改变授权状态。
-- 实时连接 Hook 文件后，可点「开启桌面提醒」。只对本次连接生效。系统弹窗用通用文案，不带会话名、命令或路径。关闭按钮停止发送，本机浏览器的通知授权仍由浏览器管理。
-- 浏览器可能限制本地文件的通知权限，后台标签页也可能暂停或延迟刷新。拒绝或不支持时可继续使用页内提醒。关页后停止监看，文件快照和普通 rollout 不会触发桌面提醒。参考 [MDN 通知权限](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)。
-
-## 可选的本地观察器
-
-面向支持命令 Hook 的 Codex，配置生成器适用于 macOS 和 Linux。建议 Node.js 22 或更新版本。在项目目录执行以下命令，仅打印供审阅的配置。
+### CLI
 
 ```sh
-node hook.cjs --config
+node agentbell.cjs doctor
+node agentbell.cjs setup --source codex
+node agentbell.cjs setup --source claude --label "Docs"
+node agentbell.cjs uninstall --source claude
 ```
 
-如需区分不同项目，可改用下面的命令并为各项目单独配置。标签可用中英文、数字、空格、点、下划线和短横线，最多 32 个字符。它会以明文进入该项目的配置和信号文件，请使用非敏感代号。默认不取目录名。
+Setup and uninstall preview changes. To confirm, repeat the same command with `--apply HASH` using the digest from the preview. A changed configuration requires a fresh preview. Replace `--label NAME` with `--project` to show the working directory's last component. The default stays anonymous. Use `--json` for structured results.
+
+User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) and `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`). Each update backs up the existing file, checks for concurrent edits and replaces it atomically. Uninstall removes only matching owned groups. Review any edited or duplicated entries manually. After moving the checkout or Node executable, uninstall and set up again. For manual project-level integration, inspect `node hook.cjs --config --source codex` or use `--source claude`. Don't enable both manual and managed hooks for the same events.
+
+## What the bell means
+
+| Signal | Status and response |
+| --- | --- |
+| Claude Code notification for a permission prompt or an elicitation dialog | Waiting for input. Default desktop alert in the Mac local feed. |
+| Permission request alone, ambiguous result, or prompt older than two minutes | Needs verification. Automatic review may have handled it. No automatic alert. |
+| Claude Code tool or turn failure | Inspect the original session. A later successful tool can clear the tool failure. |
+| Recent work, turn end, incomplete evidence | Running, ended or unknown. An ended turn does not prove success. |
+
+The badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Switching sources turns off desktop alerts. Snooze, ignore and ad hoc aliases are local to the running view.
+
+- **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
+- **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
+- **Return routes** — a connected Orca terminal, an exact iTerm2 session GUID (macOS Automation permission may be required), or an experimental local Codex thread link after checking its transcript filename. Delivery of a URL does not guarantee selection. Missing, ambiguous or expired targets require manual lookup. No typing, approvals or task launches.
+
+The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for both agents. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
+
+## Privacy and development
+
+The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
+
+Under `~/.agentbell`, raw return identifiers and optional aliases live separately in private files. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling both hooks, close the views before cleaning up local data. Review the backups first.
 
 ```sh
-node hook.cjs --config --label "订单演练"
+node --test test.cjs integration.test.cjs
+./AgentBell.command --self-test
+./AgentBell.command --timing-test
 ```
 
-- 先阅读 [hook.cjs](./hook.cjs) 和 [Codex Hooks 文档](https://developers.openai.com/codex/hooks/)。生成的命令引用本机的 Node 和脚本绝对路径，请勿公开粘贴。移动目录或更新 Node 后重新核对路径。
-- 仅当你决定启用时，将所需事件的配置合并到受信任项目的 `.codex/hooks.json` 或用户的 `~/.codex/hooks.json`。保留原配置，避免重复注册。按宿主提示审阅，Codex CLI 可用 `/hooks` 管理。工具不会自行安装或改变权限决定。
-- 触发一次已配置的事件后，在看板选择 `~/.agentbell/signals.jsonl`。会话默认显示标识摘要，可以在当前页起备注名。需要保留完整任务边界时，建议同时启用提交、工具、子任务和结束事件。
-- 停用时移除或禁用刚添加的 Hook。脚本不会主动删除记录或定期轮转文件。确认已停用后可以自行归档或清理本地数据。
-
-## 可解释的规则和边界
-
-- **待查看** 表示收到了授权请求，尚未观察到相应工具返回。授权可能已由其他组件处理。工具返回也不代表调用成功。请求没有稳定调用 ID 时按工具名摘要近似匹配，同名工具并发、拒绝后没有结果、乱序和丢事件都可能造成误判。
-- **进行中** 表示观察到了近期活动，或子任务尚未全部停止。**已结束** 表示收到了本轮结束、中断或关闭信号。它不保证代码正确或进程已经退出。
-- **需核实** 表示关键信号不足、时间异常，或未结束的状态超过 120 秒没有刷新。长时间静默运行也会进入这里。看板不派遣任务，不自动审批，不写入所选文件。
-- 对照组只看末条事件，实验组使用 [engine.js](./engine.js) 累积状态。两组分别命中 [12 个人工用例](./cases.js) 中的 6 个和 12 个。用例针对已知边界设计，尚未在真实用户会话上测量准确率。
-
-## 隐私与验证
-
-页面不向网络发送请求。选择普通日志会让页面在本地读取原文，解析后只保留识别到的状态元数据，界面会显示所选日志的文件名。可选 Hook 接收宿主输入，默认只写事件名、毫秒时间、格式版本和标识的 SHA-256 截断摘要。摘要可被关联，不等同匿名。每次事件启动一个短时 Node 进程，可能增加少量延迟。
-
-```sh
-node --test test.cjs
-```
-
-测试使用合成数据和临时 HOME，覆盖事件归组、两个并发授权、跨轮次迟到事件、截断行、敏感文本过滤及采集脚本子进程。没有使用私人会话或真实授权窗口。提醒测试还覆盖了首次接入、并发请求、忽略、过期和重读。另有菜单栏的信号隔离、数量上限、状态过期和异常日志测试。版本 0.3 仍是本地原型。
-
-参考 [Codex 事件协议](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs)、[持久化规则](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/policy.rs)、[浏览器文件选择](https://developer.mozilla.org/en-US/docs/Web/API/Window/showOpenFilePicker)和[读取已选文件](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/getFile)。
+To support another agent, add a source and event mapping in [adapters.cjs](adapters.cjs), register its settings location and parser allowlist, then test its consent, correlation and failure semantics. The shared [engine](engine.js) runs in Node, the browser and macOS JavaScript for Automation.

@@ -60,8 +60,8 @@ function inspect(source) {
 }
 function doctor(source) {
   try {
-    const {installed,state,active,orca,last}=inspect(source);
-    return {source,installed,state,active,orca,last};
+    const {installed,state,active,meta,orca,last}=inspect(source);
+    return {source,installed,state,active,managed:!!meta,orca,last};
   } catch {return {source,state:'配置或采集记录异常 · 已停止写入',error:true};}
 }
 function plan(source,action,options={}) {
@@ -90,7 +90,8 @@ function plan(source,action,options={}) {
   }
   if(Object.keys(hooks).length || (meta?.hadHooks??Object.hasOwn(data,'hooks'))) data.hooks=hooks;
   else delete data.hooks;
-  const changed=!!(added.length||removed.length);
+  const forget=action==='uninstall' && !!meta && !removed.length;
+  const changed=!!(added.length||removed.length||forget);
   let output=changed ? JSON.stringify(data,null,2)+'\n' : raw;
   if(action==='uninstall' && meta && changed && meta.original && digest(data)===meta.originalDigest) {
     const backup=path.join(root,'backups',path.basename(meta.original));
@@ -98,7 +99,7 @@ function plan(source,action,options={}) {
     if(original!==null && same(parse(original),data)) output=original;
   }
   const token=digest([action,source,p,raw,meta,desired]);
-  return {...info,action,desired,added,removed,changed,output,token};
+  return {...info,action,desired,added,removed,changed,output,token,forget};
 }
 function apply(source,action,options,token) {
   const lock=path.join(directory(),'settings.lock');
@@ -108,6 +109,11 @@ function apply(source,action,options,token) {
     if(token!==change.token) throw Error('Stale preview');
     if(!change.changed) return false;
     const {p,raw,meta,desired,journal,output}=change;
+    if(change.forget) {
+      if(snapshot(p)!==raw) throw Error('Concurrent change');
+      fs.unlinkSync(journal);
+      return true;
+    }
     const dir=path.dirname(p);
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
     if(!fs.lstatSync(dir).isDirectory()) throw Error('Unsafe directory');

@@ -48,7 +48,10 @@ function main(args) {
     removed.length?'− '+removed.join(', '):'',
     added.length?'＋ '+added.join(', '):'',
     added.length?command:'',
-    changed?'仅变更上列 AgentBell Hook。已存在的配置会先备份。':'无需更改。'
+    change.forget?'仅清理本地安装记录。原配置中已被编辑或重复的 Hook 保持不变。':
+      changed?'仅变更上列 AgentBell Hook。已存在的配置会先备份。':'无需更改。',
+    action==='uninstall' && change.meta && removed.length<Object.keys(change.owned).length?
+      '未能匹配的条目请在宿主中手动核对。':''
   ].filter(Boolean).join('\n');
   report({changed,summary,token:change.token},summary+(changed?'\n确认后以相同参数追加 --apply '+change.token:''));
 }

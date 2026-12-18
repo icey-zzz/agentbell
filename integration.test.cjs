@@ -215,3 +215,74 @@ test('Cross-agent demo includes the six states in product order',()=>{
   assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','done','unknown']);
   assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(['claude','codex']));
 });
+test('Concurrent unprivileged return cannot dismiss an earlier same-tool permission',()=>{
+  const events=[event('PreToolUse',-30,{tool:'a',call:'1'}),event('PermissionRequest',-25,{tool:'a'}),
+    event('PermissionPrompt',-20),event('PreToolUse',-15,{tool:'a',call:'2'}),event('PostToolUse',-10,{tool:'a',call:'2'})];
+  assert.equal(state(events).state,'wait');
+  assert.equal(state([...events,event('PostToolUse',0,{tool:'a',call:'1'})]).state,'busy');
+});
+test('Unconfirmed requests cannot create automatic alerts but support a manual reminder',()=>{
+  const row=session([event('PermissionRequest')]),box=new Inbox();
+  box.update([],base-1);
+  assert.deepEqual(box.update([row],base),[]);
+  box.mute(row,base,true);
+  assert.deepEqual(box.update([row],base+60001),['a']);
+  assert.deepEqual(box.update([row],base+63000),[]);
+  assert.ok(box.unread.has('a'));
+  box.update([],base+66000);
+  assert.equal(box.unread.size,0);
+});
+test('Unexpected source, fake prompt and invalid timestamps cannot generate attention',()=>{
+  const row={agentbell:2,session:'abcdef123456',ts:base,kind:'PermissionPrompt'};
+  for(const record of [{...row,source:'codex'},{...row,source:'other'},{...row,source:'claude',ts:'today'}])
+    assert.equal(parse(JSON.stringify(record)).groups.size,0);
+  const data=parse(JSON.stringify({...row,source:'codex',kind:'PermissionRequest',confidence:'prompt'}));
+  assert.equal(state([...data.groups.values()][0]).state,'verify');
+});
+test('Batched tool results and age transitions retain unresolved rows without replay',()=>{
+  const events=[event('PermissionRequest',-450000,{tool:'a'}),event('PermissionPrompt',-440000,{tool:'a'}),
+    event('PermissionRequest',-300,{tool:'b'}),event('PermissionPrompt',-100,{tool:'b'})];
+  assert.equal(state(events).state,'wait');
+  const older=state([...events,event('PostToolUse',0,{tool:'b'})]);
+  assert.equal(older.state,'verify');
+  assert.equal(older.ts,base-450000);
+});
+test('Uninstall respects manually modified groups and releases stale tracking after a manual deletion',t=>{
+  const {dir,cli,change}=home(t);
+  const p=path.join(dir,'.codex/hooks.json');
+  const setup=['setup','--source','codex'],undo=['uninstall','--source','codex'];
+  change(setup);
+  const config=JSON.parse(fs.readFileSync(p));
+  config.hooks.Stop[0].hooks[0].command='user-customized';
+  fs.writeFileSync(p,JSON.stringify(config));
+  change(undo);
+  assert.deepEqual(JSON.parse(fs.readFileSync(p)),{hooks:{Stop:config.hooks.Stop}});
+  change(setup);
+  fs.unlinkSync(p);
+  assert.ok(cli(undo).summary.includes('清理'));
+  change(undo);
+  assert.equal(fs.existsSync(p),false);
+  assert.ok(cli(setup).changed);
+});
+test('A damaged signal destination is observable and never changes a host decision',t=>{
+  const {dir,change,cli,run}=home(t);
+  change(['setup','--source','claude']);
+  const feed=path.join(dir,'.agentbell/signals.jsonl');
+  fs.symlinkSync(path.join(dir,'elsewhere'),feed);
+  const result=run('hook.cjs',['--source','claude'],JSON.stringify({hook_event_name:'Stop',session_id:'s'}));
+  assert.equal(result,'');
+  assert.equal(fs.existsSync(path.join(dir,'elsewhere')),false);
+  assert.match(cli(['doctor','--source','claude'])[0].state,/异常/);
+});
+test('Labels and routing data never leak into v2 signals',t=>{
+  const {dir,env,run,cli}=home(t);
+  env.ORCA_TERMINAL_HANDLE='term_privatefixture';
+  const input={hook_event_name:'Stop',session_id:'secret',cwd:'/private/test/hidden',tool_input:{api_key:'private'}};
+  run('hook.cjs',['--source','claude','--label','Custom'],JSON.stringify(input));
+  const key='claude:'+project(input,base,'claude').session;
+  const feed=fs.readFileSync(path.join(dir,'.agentbell/signals.jsonl'),'utf8');
+  assert.doesNotMatch(feed,/private|hidden|secret|Custom|term_/);
+  assert.deepEqual(cli(['targets'])[key],{label:'Custom',type:'orca'});
+  run('hook.cjs',['--source','claude'],JSON.stringify({...input,hook_event_name:'SessionEnd'}));
+  assert.deepEqual(cli(['targets']),{});
+});

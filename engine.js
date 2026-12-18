@@ -70,7 +70,7 @@ const AgentBell = (() => {
   function classify(events, now = Date.now()) {
     let turn='', end=false, started=false, last, compacting=false, failure;
     const children=new Set(), pending=[], history=[];
-    const finishedTurns=new Set();
+    const finishedTurns=new Set(), calls=new Map();
     function candidates(e,kind) {
       const pool=pending.filter(p=>p.input===kind && (!e.agent || !p.agent || p.agent===e.agent));
       for(const key of ['request','call']) {
@@ -84,17 +84,27 @@ const AgentBell = (() => {
     }
     function settle(e,input) {
       const matches=candidates(e,input);
-      if(matches.length===1) pending.splice(pending.indexOf(matches[0]),1);
+      const competing=!input && matches.length===1 && !matches[0].call && !matches[0].request &&
+        [...calls.values()].filter(name=>!e.tool || name===e.tool).length>1;
+      if(matches.length===1 && !competing) pending.splice(pending.indexOf(matches[0]),1);
       else for(const p of matches) p.uncertain=true;
     }
     function request(e) {
       const input=e.kind==='InputPrompt';
       const prompt=e.kind!=='PermissionRequest';
       const options=candidates(e,input);
+      if(!prompt && !e.call && e.tool) {
+        const same=[...calls].filter(([,name])=>name===e.tool);
+        if(same.length===1) e={...e,call:same[0][0]};
+      }
       const exact=options.find(p=>(e.request && p.request===e.request) || (e.call && p.call===e.call));
       // Notification events often omit tool_name and call ID. Bind a prompt only to a unique candidate.
       const existing=exact || (prompt && options.length===1 ? options[0] : null);
       if(existing) {
+        if(prompt && existing.uncertain) {
+          existing.uncertain=false;
+          existing.prompt=e.ts;
+        }
         if(prompt && !existing.prompt) existing.prompt=e.ts;
         return;
       }
@@ -114,6 +124,7 @@ const AgentBell = (() => {
         end=compacting=false;
         pending.length=0;
         failure=null;
+        calls.clear();
       } else if(!child && k!=='SessionEnd') {
         if(turn && e.turn && e.turn!==turn) continue;
         if(!turn && e.turn) turn=e.turn;
@@ -122,11 +133,13 @@ const AgentBell = (() => {
       }
       if(k==='SubagentStart') children.add(e.agent||'?');
       if(k==='SubagentStop') children.delete(e.agent||'?');
+      if(k==='PreToolUse' && e.call) calls.set(e.call,e.tool);
       if(k==='PreCompact') compacting=true;
       if(k==='PostCompact') compacting=false;
       if(['PermissionRequest','PermissionPrompt','InputPrompt'].includes(k)) request(e);
       if(k==='PostToolUse' || k==='PostToolUseFailure') {
         settle(e,false);
+        if(e.call) calls.delete(e.call);
         failure=k==='PostToolUseFailure'?e:null;
       }
       if(k==='ElicitationResult') settle(e,true);
@@ -168,12 +181,15 @@ const AgentBell = (() => {
   function baseline(events) {
     const k = events.at(-1)?.kind;
     if (!k) return 'unknown';
-    if (k === 'PermissionRequest') return 'wait';
+    if (k === 'PermissionRequest') return 'verify';
+    if (k === 'PermissionPrompt' || k === 'InputPrompt') return 'wait';
+    if (k === 'PostToolUseFailure' || k === 'StopFailure') return 'failed';
     return finished.includes(k) || k === 'SubagentStop' ? 'done' : 'busy';
   }
   // Snapshot delivery. Dismissal and snooze belong to requests, not to a session's next turn.
   class Inbox {
     seen=new Map();
+    reminders=new Set();
     unread=new Map();
     muted=new Map();
     initialized=false;
@@ -198,7 +214,8 @@ const AgentBell = (() => {
           const muted=this.muted.get(key);
           if(muted?.until>now) continue;
           if(muted) this.muted.delete(key);
-          if(!muted && row.state!=='wait') continue;
+          if(muted) this.reminders.add(key);
+          if(!this.reminders.has(key) && row.state!=='wait') continue;
           active.add(key);
           if(!muted && this.seen.has(key)) continue;
           this.seen.set(key,now+day);
@@ -208,6 +225,7 @@ const AgentBell = (() => {
           added.add(row.id);
         }
       }
+      for(const key of this.reminders) if(!active.has(key)) this.reminders.delete(key);
       for(const [id,keys] of this.unread) {
         for(const key of keys) if(!active.has(key)) keys.delete(key);
         if(!keys.size) this.unread.delete(id);

@@ -44,7 +44,7 @@ function createReader(path, logName = '') {
 }
 
 function run(argv) {
-  const root = argv[0], testing = argv[1] === '--self-test';
+  const root = argv[0], timing=argv[1]==='--timing-test', testing=timing || argv[1]==='--self-test';
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   const bar = $.NSStatusBar.systemStatusBar;
@@ -60,9 +60,10 @@ function run(argv) {
   // Pass arguments directly to Node. No shell evaluation or access to host settings in demo/self-test.
   const node=argv[2];
   function helper(args) {
-    if (!node || testing || demo) throw Error('Unavailable');
+    if (!node || demo || (testing && args[0]!=='doctor')) throw Error('Unavailable');
     const task=$.NSTask.alloc.init;
     task.launchPath=node;
+    if(testing) task.environment=$({HOME:scratch+'-empty',PATH:'/usr/bin:/bin'});
     task.arguments=[root+'/agentbell.cjs',...args,'--json'];
     const pipe=$.NSPipe.pipe;
     task.standardOutput=pipe;
@@ -99,18 +100,18 @@ function run(argv) {
       if(choice<=0 || !hosts[choice-1]) return;
       const host=hosts[choice-1];
       if(host.error) {dialog('无法读取配置','请检查 JSON 格式、目录和文件权限。');return;}
-      const command=host.active?'uninstall':'setup';
+      const command=host.managed?'uninstall':'setup';
       const args=[command,'--source',host.source];
-      if(!host.active) {
+      if(!host.managed) {
         const label=dialog('如何显示项目？','仅存于本机定位记录，不会进入信号文件或桌面通知。',['匿名编号','显示目录名','取消']);
         if(label===1) args.push('--project');
         else if(label!==0) return;
       }
       const plan=helper(args);
       if(!plan.changed) {dialog('无需更改',plan.summary);return;}
-      if(dialog('确认配置差异',plan.summary,['取消',host.active?'卸载 AgentBell Hook':'开始接入'])!==1) return;
+      if(dialog('确认配置差异',plan.summary,['取消',host.managed?'卸载 AgentBell Hook':'开始接入'])!==1) return;
       helper([...args,'--apply',plan.token]);
-      dialog('设置已更新',host.active?'已移除本次安装的 Hook。新开会话后生效。':
+      dialog('设置已更新',host.managed?'已处理可匹配的 Hook。请核对手动编辑过的条目，并重新打开会话。':
         '请重新打开会话，按宿主提示审核 Hook。Codex 可用 /hooks 检查信任状态。收到首条事件后回到「接入与诊断」核对。');
       refresh();
     } catch {
@@ -149,7 +150,7 @@ function run(argv) {
         return;
       }
     } catch {}
-    dialog('无法安全定位','请手动查看 '+row.name+'。窗口可能已关闭、被复用，或系统未授予切换权限。');
+    dialog('无法安全定位','终端可能还没连接、已关闭或被复用。请稍后重试，或回到 '+(row.source==='claude'?'Claude Code':'Codex')+' 手动查看 '+row.name+'。');
   }
   function rename(sender) {
     const key=ObjC.unwrap(sender.representedObject);
@@ -386,6 +387,27 @@ function run(argv) {
       assert($(text).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary fixture');
     }
     assert(current.note.includes('等待接入'),'missing feed');
+    if(node) {
+      const probe=helper(['doctor']);
+      assert(probe.length===2 && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
+    }
+    if(timing) {
+      // Use the production timer, scratch file and real status button. Do not post a system alert.
+      alerts=true;
+      function measure(kind,expected) {
+        const start=Date.now();
+        signal(kind);
+        while(current.title!==expected && Date.now()-start<5000)
+          $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.05));
+        const elapsed=Date.now()-start;
+        assert(elapsed<=5000 && current.title===expected &&
+          ObjC.unwrap(item.button.title).trim()===expected,'production timer '+kind);
+        return elapsed;
+      }
+      const shown=measure('PermissionPrompt','1'), cleared=measure('PostToolUse','');
+      assert(simulatedAlerts===1,'one simulated alert');
+      return 'PASS synthetic input · native 3 s timer · visible '+shown+' ms · retracted '+cleared+' ms';
+    }
     click('试用模拟会话');
     assert(current.title==='3' && current.rows.length===6,'demo scenes');
     click('模拟新授权请求');
@@ -427,7 +449,7 @@ function run(argv) {
   try {
     refresh();
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
-      testing ? 0.1 : 3,target,'tick:',null,true);
+      testing && !timing ? 0.1 : 3,target,'tick:',null,true);
     if (testing) return selfTest();
     if(!demo) onboarding(true);
     app.run;
