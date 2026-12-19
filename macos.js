@@ -138,7 +138,7 @@ function run(argv) {
       const command=host.managed?'uninstall':'setup';
       const args=[command,'--source',host.source];
       if(!host.managed) {
-        const label=dialog('如何显示项目？','仅存于本机定位记录，不会进入信号文件或桌面通知。',['匿名编号','显示目录名','取消']);
+        const label=dialog('没有会话标题时显示什么？','默认显示宿主提供的标题或摘要。可在设置中关闭「显示会话标题」，只显示编号。项目名仅保存到本机定位记录。',['匿名编号','显示目录名','取消']);
         if(label===1) args.push('--project');
         else if(label!==0) return;
       }
@@ -152,6 +152,18 @@ function run(argv) {
     } catch {
       dialog('接入未完成','请检查 Node、配置语法、手动接入或预览后的更改。可在终端执行 node agentbell.cjs doctor。');
     }
+  }
+  const artwork=new Map();
+  function iconFor(name,size) {
+    if(!Object.hasOwn(AgentBell.providers,name) && !['agentbell','left','right'].includes(name)) return null;
+    const key=name+size;
+    if(!artwork.has(key)) {
+      const icon=$.NSImage.alloc.initWithContentsOfFile(root+'/icons/'+name+'.png');
+      if(!ObjC.unwrap(icon)) return null;
+      icon.size=$.NSMakeSize(size,size);
+      artwork.set(key,icon);
+    }
+    return artwork.get(key);
   }
   function image(name, description) {
     const img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(name,description);
@@ -196,9 +208,10 @@ function run(argv) {
   }
   function applySetting(action) {
     const p=sheet.prefs;
-    if(action==='hover' || action==='motion' || ((action==='finishAlert' || action==='titles') && logs.length)) {
+    if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length) || (action==='titles' && !demo)) {
       const key=action==='finishAlert'?'finish':action;
       p[key]=!p[key];
+      if(action==='titles') {routesFor=null;routes={};}
     } else if(action.startsWith('delay-') && BellIsland.delays.includes(Number(action.slice(6)))) {
       p.delay=Number(action.slice(6));
     } else if(!logs.length && !demo && ['send-island','send-system','send-off'].includes(action)) {
@@ -223,7 +236,7 @@ function run(argv) {
   function paintIsland() {
     if(!hasIsland()) return;
     try {
-      if(!island) island=createIslandPanel(target);
+      if(!island) island=createIslandPanel(target,iconFor);
       island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now(),{
         testing,alerts,islandMode,following
       });
@@ -344,7 +357,7 @@ function run(argv) {
     const m = menu();
     const desc = mode+' · '+view.summary;
     const button = item.button;
-    button.image = image(view.symbol,'AgentBell');
+    button.image = iconFor('agentbell',20) || image(view.symbol,'AgentBell');
     button.imagePosition = $.NSImageLeft;
     button.title = title ? ' '+title : '';
     button.toolTip = 'AgentBell · '+desc;
@@ -355,10 +368,11 @@ function run(argv) {
     if (view.rows.length) m.addItem($.NSMenuItem.separatorItem);
     function addSession(parent,r) {
       const provider=AgentBell.providers[r.source||'codex'];
-      const agent=provider.mark+' '+provider.name;
+      const agent=provider.name;
       const elapsed=BellMenu.age(r.ts,now);
       const label=[BellMenu.names[r.state],agent,r.short?r.name+' · '+r.short:r.name,elapsed].join('   ');
-      const row=entry(parent,label,null,BellMenu.symbols[r.state]);
+      const row=entry(parent,label);
+      row.image=iconFor(r.source,17) || image(BellMenu.symbols[r.state],agent);
       const sub = menu();
       entry(sub,r.reason);
       if(!demo && !logs.length) {
@@ -366,7 +380,7 @@ function run(argv) {
         if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(r.id);
         else entry(sub,'无法定位 · 请按来源和编号手动查找');
       }
-      if(!demo && (!logs.length || sheet.prefs.titles))
+      if(!demo && sheet.prefs.titles)
         entry(sub,'设置会话别名…','rename:','pencil').representedObject=$(r.id);
       if(!demo && !logs.length && r.requests) {
         if(r.muted) entry(sub,r.muted);
@@ -422,7 +436,7 @@ function run(argv) {
     try {
       const host = Application.currentApplication();
       host.includeStandardAdditions = true;
-      host.displayNotification('有会话需要查看，请打开菜单栏铃铛。',{withTitle:'AgentBell'});
+      host.displayNotification('有会话需要查看，请点击菜单栏的小猫。',{withTitle:'AgentBell'});
     } catch {
       alerts = false;
       warning = '桌面提醒不可用，请查看菜单栏';
@@ -461,17 +475,13 @@ function run(argv) {
       BellMenu.nameLogs(current.all,logIds,titles,logAliases);
     } else readTitles=null;
     if(!demo && !testing && !logs.length && node) {
-      if(feed!==routesFor || now-lastSweep>=60000) {
-        try {routes=helper(['targets']);}
+      const titles=sheet.prefs.titles && current.all.length>0;
+      if(feed!==routesFor || now-lastSweep>=(titles?12000:60000) || now<lastSweep) {
+        try {routes=helper(titles?['targets','--titles']:['targets']);}
         catch {routes={};warning='定位信息不可用，请检查接入与诊断';}
         routesFor=feed;lastSweep=now;
       }
-      for(const row of current.all) {
-        const target=routes[row.id];
-        const label=aliases.get(row.id)||target?.label;
-        if(label) row.name=label+' · '+row.id.split(':').pop().slice(0,8);
-        row.route=target?.type||'';
-      }
+      BellMenu.nameHooks(current.all,routes,aliases,titles);
     }
     if(hasIsland()) {
       if(sheet.update(current,alerts||demo,Date.now())) {
@@ -579,6 +589,7 @@ function run(argv) {
         scheduleIsland();
       }),
       'islandAction:':method(actOnIsland),
+      'ringTick:':method(()=>island?.ringTick()),
       'settings:':method(openSettings),
       'showIsland:':method(function(){showIsland();}),
       'islandMode:':method(function(){
@@ -659,8 +670,13 @@ function run(argv) {
     const top=screen.frame.origin.y+screen.frame.size.height;
     const atTop=()=>Math.abs(island.panel.frame.origin.y+island.panel.frame.size.height-top)<1;
     assert(atTop() && !sheet.open && find('settings'),'compact at physical screen edge');
+    for(const name of ['agentbell','left','right',...Object.keys(AgentBell.providers)])
+      assert(iconFor(name,20)?.isValid,'bundled icon '+name);
     click('设置…');
     assert(atTop() && sheet.settings && find('return') && find('send-system'),'settings from menu');
+    press('titles');
+    assert(!sheet.prefs.titles,'hook title privacy');
+    press('titles');
     press('hover');
     press('delay-15');
     press('send-system');

@@ -29,10 +29,11 @@ function available() {
   }
   return records;
 }
-function list() {
-  const out={};
-  for(const [id,row] of Object.entries(available())) {
-    out[id]={label:validLabel(row.label)?row.label:'',type:row.target?.type||''};
+function list(showTitles=false) {
+  const out={},records=available();
+  const titles=showTitles?require('./titles.cjs').titlesFor(records):new Map();
+  for(const [id,row] of Object.entries(records)) {
+    out[id]={label:validLabel(row.label)?row.label:'',type:row.target?.type||'',...titles.get(id)};
   }
   return out;
 }

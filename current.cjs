@@ -30,7 +30,7 @@ function locate(env=process.env) {
 if(require.main===module) {
   try { process.stdout.write(locate()); }
   catch {
-    console.error('找不到唯一匹配的 Codex 会话。请从当前 Codex 会话启动，或在铃铛菜单中手选日志。');
+    console.error('找不到唯一匹配的 Codex 会话。请从当前 Codex 会话启动，或在小猫菜单中手选日志。');
     process.exitCode=1;
   }
 }

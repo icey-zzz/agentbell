@@ -11,7 +11,7 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 cd -P "$(dirname "$0")"
 if [ "${1-}" != --self-test ] && [ "${1-}" != --timing-test ]; then
-  echo 'AgentBell · 点击菜单栏的铃铛查看会话。保留这个窗口，选择「退出 AgentBell」或按 Ctrl+C 结束。'
+  echo 'AgentBell · 点击菜单栏的小猫查看会话。保留这个窗口，选择「退出 AgentBell」或按 Ctrl+C 结束。'
 fi
 node_bin=$(command -v node || true)
 if [ -z "$node_bin" ]; then

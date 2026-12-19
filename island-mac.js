@@ -1,5 +1,5 @@
 // One nonactivating AppKit panel. No web view, global event taps or screen capture.
-function createIslandPanel(target) {
+function createIslandPanel(target,iconFor) {
   const panel=$.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(0,0,140,28),$.NSWindowStyleMaskNonactivatingPanel,$.NSBackingStoreBuffered,false);
   panel.opaque=false;
@@ -40,6 +40,28 @@ function createIslandPanel(target) {
     b.borderWidth=0;
     canvas.addSubview(b);
     return b;
+  }
+  function picture(name,x,y,size) {
+    const image=iconFor(name,size);
+    if(!image) return null;
+    const view=$.NSImageView.imageViewWithImage(image);
+    view.frame=rect(x,y,size,size);
+    canvas.addSubview(view);
+    return view;
+  }
+
+  // Only the paw and bell change pose. No idle timer or perpetual animation.
+  const poses=['left','right','left','right','agentbell'];
+  let cat,ringTimer,pose=0;
+  function stopRing() {
+    if(ringTimer) { ringTimer.invalidate; ringTimer=null; }
+    if(cat) cat.image=iconFor('agentbell',24);
+    pose=0;
+  }
+  function ringTick() {
+    const image=iconFor(poses[pose++],24);
+    if(!image || !cat || pose>=poses.length) {stopRing();return;}
+    cat.image=image;
   }
   function glyph(symbol,x,y,w,h,tint,description='') {
     const img=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(symbol,description);
@@ -82,14 +104,16 @@ function createIslandPanel(target) {
     const slim=v.all&&!v.detail;
     const size=slim?36:42;
     const top=y+(slim?12:16);
-    box(20,top,size,size,12,bg);
-    label(provider.mark,20,top+(slim?4:6),size,slim?21:23,fg,0.2,center);
+    const pad=r.source==='codex'?0:5;
+    if(pad) box(20,top,size,size,11,r.source==='antigravity'?0xf2f5ff:bg);
+    if(!picture(r.source,20+pad,top+pad,size-2*pad))
+      label(provider.mark,20,top+(slim?4:6),size,slim?21:23,fg,0.2,center);
     const state=r.muted || (r.state==='wait'?(r.input?'等待你回应':'等待工具授权'):BellMenu.names[r.state]);
     const title=label(r.name,76,top-1,slim?194:246,slim?14:16,white,0.32);
     if(r.short) title.toolTip=r.name;
     const sub=top+(slim?19:23);
     const source=r.short ? provider.name+' · '+r.short : provider.name;
-    const providerLabel=label(source+'  ·',76,sub,148,12,gray);
+    const providerLabel=label(source+'  ·',76,sub,180,12,gray);
     const offset=Math.ceil(providerLabel.fittingSize.width)+3;
     label(state,76+offset,sub,122,12,r.muted?gray:status[r.state],0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
@@ -149,8 +173,6 @@ function createIslandPanel(target) {
     if(v.readOnly) {
       setting('checkmark.circle','正常结束时展开',177);
       toggle('finishAlert','正常结束时展开',p.finish,177);
-      setting('textformat','显示会话标题',220);
-      toggle('titles','显示会话标题',p.titles,220);
     } else if(!v.demo) {
       setting('bell','桌面提醒',177);
       options(['灵动岛','系统通知','关闭'],['send-island','send-system','send-off'],
@@ -159,7 +181,11 @@ function createIslandPanel(target) {
       setting('bell','桌面提醒',177);
       label('演示模式不发送通知',250,189,220,12,gray,0,right);
     }
-    const footer=v.readOnly?268:225;
+    if(!v.demo) {
+      setting('textformat','显示会话标题',220);
+      toggle('titles','显示会话标题',p.titles,220);
+    }
+    const footer=v.demo?225:268;
     line(footer);
     const source=v.demo?'模拟会话':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+19,286,13,gray);
@@ -169,13 +195,14 @@ function createIslandPanel(target) {
   function topBar(v,view,demo,w,band) {
     const mid=Math.floor(band/2), active=view.all[0];
     const isSingle=view.all.length===1;
-    const brand=demo?'演示':v.readOnly?(isSingle && active.short ? active.name : 'Codex'):'AgentBell';
+    const brand=demo?'演示':isSingle && active.short ? active.name : v.readOnly?'Codex':'AgentBell';
     const text=v.count?v.count+' 待办':isSingle?
       compactStates[active.state]:
       view.all.length?view.all.length+' 会话':'空闲';
     const tint=v.count?amber:status[active?.state]||gray;
-    glyph('bell.fill',v.open?20:10,mid-9,18,18,amber,'AgentBell');
-    label(v.open?'AgentBell':brand,v.open?44:30,mid-9,v.open?82:62,v.open?13:12,white,0.3);
+    cat=picture('agentbell',v.open?18:7,mid-12,24);
+    if(!cat) glyph('bell.fill',v.open?20:10,mid-9,18,18,amber,'AgentBell');
+    label(v.open?'AgentBell':brand,v.open?48:34,mid-9,v.open?80:56,v.open?13:12,white,0.3);
     if(!v.open) {
       box(w-87,mid-3,7,7,3.5,tint);
       label(text,w-77,mid-9,50,12,tint,0.2);
@@ -203,6 +230,7 @@ function createIslandPanel(target) {
     const key=JSON.stringify([g,v,demo,view.all.length,view.all[0]?.state,view.all[0]?.name,view.all[0]?.short,
       v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
+    stopRing();
     const old=canvas;
     const frame=$.NSMakeRect(x,g.top-height,width,height);
     const start=panel.frame;
@@ -244,6 +272,11 @@ function createIslandPanel(target) {
         canvas.animator.alphaValue=1;
       } finally { $.NSAnimationContext.endGrouping; }
     }
+    if(cat && state.prefs.motion && !reduced && !controls.testing && !v.settings &&
+       (!stamp || (v.open && start.size.width<width) || view.added.length)) {
+      ringTimer=$.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
+        .105,target,'ringTick:',null,true);
+    }
     panel.invalidateShadow;
     stamp=key;
   }
@@ -275,9 +308,10 @@ function createIslandPanel(target) {
     }
   }
   function hide() {
+    stopRing();
     panel.orderOut(null);
     stamp='';
     buttons.clear();
   }
-  return {display,hide,panel,buttons};
+  return {display,hide,panel,buttons,ringTick};
 }

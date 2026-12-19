@@ -55,7 +55,12 @@ function identity(el, r, subtitle) {
   const title = item('span','caption');
   const agent=r.source||'codex';
   const {name:provider,mark:symbol}=AgentBell.providers[agent];
-  const mark=item('span','provider '+agent,symbol);
+  const mark=item('span','provider '+agent);
+  const icon=item('img');
+  icon.alt='';
+  icon.addEventListener('error',()=>{mark.textContent=symbol;},{once:true});
+  icon.src='icons/'+agent+'.png';
+  mark.append(icon);
   mark.setAttribute('aria-hidden','true');
   const caption=item('b','',r.name);
   caption.title=r.name;

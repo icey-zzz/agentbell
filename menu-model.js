@@ -58,6 +58,13 @@ const BellMenu = ((engine, examples) => {
     return file===expected ? match[4] : '';
   }
 
+  function cleanTitle(value) {
+    if(typeof value!=='string') return '';
+    const title=value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
+      .replace(/\s+/g,' ').trim();
+    return Array.from(title).slice(0,64).join('');
+  }
+
   function threadTitles(text,ids) {
     const result=new Map();
     for(const line of text.split('\n')) {
@@ -65,9 +72,8 @@ const BellMenu = ((engine, examples) => {
       try { row=JSON.parse(line); } catch { continue; }
       if(!row || !ids.has(row.id) || typeof row.thread_name!=='string') continue;
       // The index appends renames. A later empty name clears the earlier label.
-      const title=row.thread_name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
-        .replace(/\s+/g,' ').trim();
-      if(title) result.set(row.id,Array.from(title).slice(0,64).join(''));
+      const title=cleanTitle(row.thread_name);
+      if(title) result.set(row.id,title);
       else result.delete(row.id);
     }
     return result;
@@ -81,6 +87,25 @@ const BellMenu = ((engine, examples) => {
       if(!name) continue;
       row.name=name;
       row.short=id ? id.slice(-8) : row.id;
+    }
+  }
+
+  function nameHooks(rows,targets,aliases,show) {
+    for(const row of rows) {
+      const target=targets[row.id];
+      row.route=target?.type||'';
+      delete row.short;
+      const short=row.id.split(':').pop().slice(0,8);
+      if(!show) {
+        row.name='会话 · '+short;
+        continue;
+      }
+      const title=cleanTitle(target?.title);
+      const name=aliases.get(row.id) || (title && target.summary ? '摘要 · '+title : title) || target?.label;
+      if(name) {
+        row.name=name;
+        row.short=short;
+      }
     }
   }
 
@@ -126,7 +151,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,followTurn,logThread,threadTitles,nameLogs,combineLogs,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,combineLogs,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;

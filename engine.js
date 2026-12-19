@@ -20,7 +20,7 @@ const AgentBell = (() => {
   // Only these normalized events may be emitted by each host, even when importing files.
   const providers = {
     codex:{name:'Codex',mark:'⌘',events:hooks},
-    claude:{name:'Claude Code',mark:'✳',events:[...hooks,'PermissionPrompt','InputPrompt',
+    claude:{name:'Claude Code',mark:'✳',events:[...hooks,'SessionStart','PermissionPrompt','InputPrompt',
       'ElicitationResult','StopFailure','PostToolUseFailure']},
     gemini:{name:'Gemini CLI',mark:'✦',events:['SessionStart','SessionEnd','UserPromptSubmit',
       'PreToolUse','PostToolUse','PostToolUseFailure','PermissionPrompt','PreCompress','Stop']},

@@ -4,7 +4,7 @@
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-![AgentBell top panel showing a simulated Claude Code permission prompt](docs/island.png)
+![AgentBell cat and simulated sessions across four providers](docs/island.png)
 
 ## Quick start
 
@@ -28,19 +28,20 @@ Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THR
 
 Read-only Codex mode shows the session title by default, even on the collapsed strip for a single session. Expand it to see the short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
 
-Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a bell menu row for a temporary override. Clear it to restore the name. Codex stays unchanged.
+Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row in the cat menu for a temporary override. Clear it to restore the name. Codex stays unchanged.
 
 Open **全部会话 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
-The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the bell menu.
+The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the cat menu.
 
 ## Top panel and settings
 
+- The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
 - Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
 - A new prompt opens the panel without taking keyboard focus. Use the gear or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
-- Automatic hook cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
+- Automatic hook cards show the provider, short ID, state and age. Open the list or details yourself to see names. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
 
 ![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
 
@@ -55,10 +56,23 @@ The initial read covers up to the last 16 MiB. Later polls read complete appende
 
 Orca and iTerm2 provide routes back to a terminal. The Codex desktop link is experimental. The browser view stays local to the page. AgentBell never grants permission or types into a session.
 
+### Session names on macOS
+
+The cat menu and manually opened list show provider icons, names and short IDs. A single named session also appears on the collapsed strip. Names refresh with new signals and periodic checks. A temporary alias takes precedence, followed by the host name, an optional project label and the numbered fallback.
+
+| Source | Name metadata |
+| --- | --- |
+| Codex | The local thread index, for hooks and read-only logs. |
+| Claude Code | Custom titles take precedence over automatic titles. AgentBell checks matching `custom-title` and `ai-title` records and supports [SessionStart custom titles](https://code.claude.com/docs/en/hooks#sessionstart). |
+| Gemini CLI | [Session metadata](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingTypes.ts) may contain a `summary`. AgentBell labels it **摘要** (summary). It may differ from the name in the host. |
+| Antigravity | The [hook ID and application directory](https://antigravity.google/docs/hooks/) select a title in the existing app, IDE or CLI index. Experimental, requires a compatible index and the macOS SQLite utility. |
+
+Log reads are bounded. If matching metadata is missing, inaccessible or outside the read window, AgentBell falls back without using a message, preview or command. The web dashboard cannot access private host indexes. Turn off **显示会话标题** to hide names, summaries and aliases and stop title lookups. This display preference leaves hooks installed.
+
 ## Connect your agents
 
 1. Run `./AgentBell.command` with Node.js 22+ installed. Select **接入与诊断** (connections) and choose a host. The demo and manually selected Codex logs also work without Node.
-2. Choose anonymous numbering or opt into project folder names. Review the file, command and events. Click **开始接入** to apply. Repeat for each host you want to monitor. Existing Orca hooks stay in place.
+2. Choose numbering or project folder names as a fallback for missing titles. Review the file, command and events. Click **开始接入** to apply. Repeat for each host you want to monitor. Existing Orca hooks stay in place.
 3. Start a fresh session. Review the command and trust it in the host if required. For Codex and Gemini CLI, use `/hooks`. In Antigravity IDE, check **Customizations → Hooks**. A configured hook can still be awaiting trust. Check **接入与诊断** after submitting a task to verify recent delivery.
 4. Select a row to inspect its last six events. Use **回到会话** to request focus, **1 分钟后提醒** to snooze, or **本次忽略** to dismiss the current requests. None of these actions answers a prompt. Use **全部会话** for overflow beyond twelve rows.
 
@@ -77,7 +91,7 @@ Setup and uninstall preview changes. To confirm, repeat the same command with `-
 
 User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`), `~/.gemini/settings.json` for Gemini CLI and `~/.gemini/config/hooks.json` for Antigravity. Antigravity IDE, App and CLI share the named `agentbell` entry. A name collision stops setup. Disabled hooks stay disabled. Each update backs up the existing file, checks for concurrent edits and replaces it atomically. Uninstall removes only matching owned groups. Review any edited or duplicated entries manually. After moving the checkout or Node executable, uninstall and set up again. For manual project-level integration, inspect `node hook.cjs --config --source codex` or substitute another source from the list above. Don't enable both manual and managed hooks for the same events.
 
-## What the bell means
+## What the status means
 
 | Signal | Status and response |
 | --- | --- |
@@ -103,7 +117,7 @@ The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signa
 
 The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
 
-Under `~/.agentbell`, raw return identifiers and optional aliases live separately in private files. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
+Under `~/.agentbell`, private target files hold session IDs for name lookups, hashed project directory identifiers, explicit Claude startup names when supplied, return identifiers and optional labels. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
 
 ```sh
 node --test test.cjs integration.test.cjs

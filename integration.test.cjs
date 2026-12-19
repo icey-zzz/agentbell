@@ -871,3 +871,154 @@ test('Live log timeline retains the start, freezes at abort and isolates the nex
   assert.deepEqual(late.view.all[0].progress,{start:base+62000});
   assert.ok(observe('task_complete',65500,'two').expanded);
 });
+
+const sampleId='12345678-1234-7123-8123-123456789abc';
+const otherId='12345678-1234-7123-8123-123456789def';
+function metadataFixture(t) {
+  const h=home(t),id=sampleId;
+  const write=(file,...items)=>{
+    fs.mkdirSync(path.dirname(file),{recursive:true});
+    fs.writeFileSync(file,items.map(x=>typeof x==='string'?x:JSON.stringify(x)).join('\n')+'\n');
+  };
+  const codex=path.join(h.dir,'.codex','session_index.jsonl');
+  const claude=path.join(h.dir,'.claude','projects','private-project',id+'.jsonl');
+  const gemini=path.join(h.dir,'.gemini','tmp','private-project','chats','session-2026-01-01T00-00-12345678.jsonl');
+  const app=path.join(h.dir,'.gemini','antigravity-ide');
+  const log=path.join(app,'brain',id,'.system_generated','logs','transcript.jsonl');
+  const send=(source,extra={})=>{
+    const input=source==='antigravity'?{conversationId:id,hookEventName:'SessionStart',transcriptPath:log}:
+      {session_id:id,hook_event_name:source==='codex'?'UserPromptSubmit':'SessionStart',transcript_path:{claude,gemini}[source]};
+    h.run('hook.cjs',['--source',source],JSON.stringify({...input,prompt:'private-prompt',lastUserInput:'private-prompt',...extra}));
+    return source+':'+require('./adapters.cjs').hash(id);
+  };
+  const titles=()=>h.cli(['targets','--titles']);
+  return {...h,id,codex,claude,gemini,app,log,write,send,titles};
+}
+
+test('Mixed hook names are local, opt-in on the bridge and independent of routing',t=>{
+  const {dir,id,env,write,send,cli,titles,codex,claude,gemini}=metadataFixture(t);
+  env.ORCA_TERMINAL_HANDLE='term_test';
+  write(codex,{id,thread_name:'Codex label'});
+  write(claude,{sessionId:id,type:'ai-title',aiTitle:'Auto name'},
+    {sessionId:id,type:'custom-title',customTitle:'My name'},
+    {sessionId:otherId,type:'custom-title',customTitle:'Wrong'},
+    {sessionId:id,type:'ai-title',aiTitle:'Later automatic name'});
+  write(gemini,{sessionId:id},{type:'user',content:'private-prompt',summary:'nested'},
+    {$set:{summary:'Gemini summary'}},'{"$set":');
+  const c=send('codex'),a=send('claude'),g=send('gemini');
+  const result=titles();
+  assert.equal(result[c].title,'Codex label');
+  assert.equal(result[a].title,'My name');
+  assert.equal(result[g].title,'Gemini summary');
+  assert.equal(result[g].summary,true);
+  assert.equal(result[c].type,''); // shared terminal must remain ambiguous
+  assert.ok(!JSON.stringify(result).includes(id));
+  assert.doesNotMatch(JSON.stringify(cli(['targets'])),/title|summary/i);
+  const folder=path.join(dir,'.agentbell');
+  assert.doesNotMatch(fs.readFileSync(path.join(folder,'signals.jsonl'),'utf8'),/private-|12345678|label|My name|summary/i);
+  const target=path.join(folder,'targets',a+'.json');
+  assert.equal(fs.statSync(target).mode&0o077,0);
+  assert.doesNotMatch(fs.readFileSync(target,'utf8'),/private-|My name/);
+  write(claude,{sessionId:id,type:'ai-title',aiTitle:'Changed\nname'});
+  assert.equal(titles()[a].title,'Changed name');
+  send('claude',{hook_event_name:'SessionEnd'});
+  assert.equal(titles()[a],undefined);
+});
+
+test('Claude title metadata never comes from prompts or unrelated files',t=>{
+  const {dir,id,write,send,titles,claude}=metadataFixture(t);
+  const secret=path.join(dir,'outside.jsonl');
+  write(secret,{type:'custom-title',sessionId:id,customTitle:'Not a match'});
+  const key=send('claude',{transcript_path:secret});
+  assert.equal(titles()[key].title,undefined);
+  fs.mkdirSync(path.dirname(claude),{recursive:true});
+  fs.symlinkSync(secret,claude);
+  send('claude');
+  assert.equal(titles()[key].title,undefined);
+  fs.unlinkSync(claude);
+  write(claude,{sessionId:id,type:'user',customTitle:'Wrong',message:{type:'custom-title',customTitle:'Wrong'}});
+  assert.equal(titles()[key].title,undefined);
+  send('claude',{session_title:'Explicit name'});
+  send('claude',{hook_event_name:'PreToolUse',session_title:'Wrong'});
+  assert.equal(titles()[key].title,'Explicit name');
+  write(claude,{type:'custom-title',sessionId:id,customTitle:'Updated'});
+  assert.equal(titles()[key].title,'Updated');
+});
+
+test('Gemini requires the complete header ID and never presents a prompt as a summary',t=>{
+  const {id,write,gemini,send,titles}=metadataFixture(t);
+  write(gemini,{sessionId:otherId,summary:'Incorrect match'});
+  const key=send('gemini');
+  assert.equal(titles()[key].title,undefined);
+  write(gemini,{sessionId:id},{type:'user',summary:'Wrong',content:'private-prompt'});
+  assert.equal(titles()[key].title,undefined);
+  write(gemini,{sessionId:id,summary:'Old'},{$set:{sessionId:otherId,summary:'Wrong'}});
+  assert.equal(titles()[key].title,undefined);
+  const json=gemini.slice(0,-1);
+  write(json,{sessionId:id,summary:'Earlier format',messages:[{content:'private-prompt'}]});
+  send('gemini',{transcript_path:json});
+  assert.equal(titles()[key].title,'Earlier format');
+  write(json,{sessionId:id,messages:[{summary:'Wrong'}]});
+  assert.equal(titles()[key].title,undefined);
+});
+
+test('Antigravity queries only the matching app and conversation, never preview or parent',
+  {skip:!fs.existsSync('/usr/bin/sqlite3')},t=>{
+    const {id,send,titles,app,log}=metadataFixture(t);
+    const db=path.join(app,'conversation_summaries.db');
+    fs.mkdirSync(app,{recursive:true});
+    const sql=input=>assert.equal(spawnSync('/usr/bin/sqlite3',['-batch','-init','/dev/null',db],{input}).status,0);
+    sql("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT,preview TEXT);"+
+      "INSERT INTO conversation_summaries VALUES('"+id+"','IDE name','private-preview'),('"+otherId+"','Parent','private-preview');");
+    const before=fs.readFileSync(db);
+    const key=send('antigravity',{rootConversationId:otherId});
+    assert.equal(titles()[key].title,'IDE name');
+    assert.deepEqual(fs.readFileSync(db),before);
+    sql("UPDATE conversation_summaries SET title='' WHERE conversation_id='"+id+"';");
+    assert.equal(titles()[key].title,undefined);
+    send('antigravity',{transcriptPath:log.replace(id,otherId)});
+    assert.equal(titles()[key].title,undefined);
+    assert.doesNotMatch(JSON.stringify(titles()),/Parent|private-/);
+  });
+
+test('A deliberate view shows names and short IDs, automatic prompts and privacy mode mask them',()=>{
+  const {sheet,add,update}=harness(),id='claude:aaaabbbbcccc';
+  add(id);
+  const {view}=update(100);
+  const target={[id]:{title:'Private name',label:'Project',type:'iterm'}};
+  const layout=()=>sheet.layout(view,false,base+100,720).rows[0];
+  const aliases=new Map();
+  menuModel.nameHooks(view.all,target,aliases,true);
+  assert.equal(layout().name,'会话 · aaaabbbb');
+  assert.equal(layout().short,undefined);
+  sheet.expand('todo',base+100);
+  assert.equal(layout().name,'Private name');
+  assert.equal(layout().short,'aaaabbbb');
+  const token=layout().token;
+  aliases.set(id,'Personal alias');
+  menuModel.nameHooks(view.all,target,aliases,true);
+  assert.equal(layout().name,'Personal alias');
+  menuModel.nameHooks(view.all,target,aliases,false);
+  assert.equal(layout().name,'会话 · aaaabbbb');
+  assert.equal(layout().short,undefined);
+  assert.equal(layout().token,token);
+  assert.equal(layout().route,'iterm');
+});
+
+test('Claude installs SessionStart but automatic compaction never resets a live request',t=>{
+  const {dir,change}=home(t);
+  change(['setup','--source','claude']);
+  const hooks=JSON.parse(fs.readFileSync(path.join(dir,'.claude','settings.json'),'utf8')).hooks;
+  assert.equal(hooks.SessionStart.length,1);
+  const event={hook_event_name:'SessionStart',source:'compact',session_id:sampleId};
+  assert.equal(project(event,Date.now(),'claude'),null);
+});
+
+test('The dashboard and native panel ship a local icon for each supported agent',()=>{
+  for(const name of [...Object.keys(adapters),'agentbell','left','right']) {
+    const image=fs.readFileSync(path.join(__dirname,'icons',name+'.png'));
+    assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    assert.ok(image.readUInt32BE(16)>=96);
+    assert.equal(image.readUInt32BE(16),image.readUInt32BE(20));
+  }
+});

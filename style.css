@@ -2,7 +2,12 @@
 *{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;padding:0}button:hover{color:var(--blue)}button:focus-visible{outline:3px solid #8da7fa;outline-offset:-2px}button:disabled{cursor:default}
 .wrap{max-width:1136px;padding:0 28px;margin:auto}header{background:white;border-bottom:1px solid var(--border)}
 .top,.logo,nav,.intro,.actions,.panelhead,.row,.event,footer,.identity,.badge{display:flex;align-items:center}.top,.intro,.panelhead,footer{justify-content:space-between}.top{height:70px}
-.logo{gap:10px;font-size:22px;letter-spacing:-1px;font-weight:760}.logo svg{width:34px}nav{gap:30px;height:100%;margin-right:56px}
+.logo{gap:10px;font-size:22px;letter-spacing:-1px;font-weight:760}.logo img{width:37px;height:37px}
+@media(prefers-reduced-motion:no-preference){
+  .logo:hover img{animation:ring .55s steps(1) 1}
+  @keyframes ring{0%,45%{content:url("icons/left.png")}22%,67%{content:url("icons/right.png")}90%{content:normal}}
+}
+nav{gap:30px;height:100%;margin-right:56px}
 nav button,#guide{color:var(--muted);font-size:14px;line-height:2;font-weight:550}nav button{height:100%;border-bottom:3px solid transparent;padding-top:3px}nav .on{color:var(--blue);border-color:var(--blue)}#guide span{font-size:16px;margin-left:3px}
 .intro{margin:37px 0 26px;align-items:end;gap:18px}.kicker{font-size:12px;letter-spacing:1px;color:var(--blue);font-weight:650;display:flex;align-items:center;gap:7px}.kicker:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px #e1e7ff;margin:0 3px}
 h1{font-size:32px;letter-spacing:-.8px;margin:10px 0 8px;line-height:1.25}.intro p,.note,.copy p{color:var(--muted);font-size:14px;line-height:1.7}.actions{gap:9px;flex-shrink:0}.btn{border:1px solid #d8dfeb;background:white;color:var(--slate);font-weight:550;font-size:14px;border-radius:10px;padding:11px 16px;line-height:1.25}.main,.main:hover{color:white;background:var(--blue);border-color:transparent}.main:hover{background:#203cdc}
@@ -54,9 +59,11 @@ dialog{border:0;padding:0;width:min(500px,92vw);border-radius:19px;color:var(--f
 @media(max-width:650px){.card.unknown{grid-column:span 2}}
 
 .provider{display:grid;place-items:center;width:43px;height:43px;border-radius:13px;flex-shrink:0;font-size:24px;font-weight:600}
+.provider img{display:block;width:72%;height:72%;object-fit:contain}
+.provider.codex img{width:100%;height:100%}
 .provider.claude{color:#bd542c;background:#fff0e9;font-size:28px}
 .provider.gemini{color:#6645cb;background:#f0eaff}
-.provider.antigravity{color:#007968;background:#def6ef}
+.provider.antigravity{color:#007968;background:#edf2ff}
 .provider.codex{color:#2953c5;background:#e8efff}
 .caption small{font-variant-numeric:tabular-nums}
 .detail .event{display:grid;grid-template-columns:8px auto 1fr auto;align-items:center}

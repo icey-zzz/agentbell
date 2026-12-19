@@ -5,6 +5,7 @@ const fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
 const {providers}=require('./engine.js');
 const {hash,displayName}=require('./adapters.cjs');
+const {reference}=require('./titles.cjs');
 const root=path.join(os.homedir(),'.agentbell');
 const day=86400000;
 const keyPattern=new RegExp('^('+Object.keys(providers).join('|')+'):[a-f0-9]{12}$');
@@ -73,10 +74,11 @@ function save(event,input,options,env=process.env) {
   const label=displayName(input,options);
   const prev=readPrivate(p);
   if (prev && prev.updated>event.ts) return;
+  const ref=reference(event.source,input,env,prev?.ref);
   // Avoid rewriting metadata on every tool call. An older locator is safe to expire early.
   if (prev && event.ts-prev.updated<60000 && prev.label===label &&
-      JSON.stringify(prev.target)===JSON.stringify(target)) return;
-  atomic(p,JSON.stringify({updated:event.ts,target,label}));
+      JSON.stringify(prev.ref)===JSON.stringify(ref) && JSON.stringify(prev.target)===JSON.stringify(target)) return;
+  atomic(p,JSON.stringify({updated:event.ts,target,label,ref}));
 }
 function locator(id,now=Date.now()) {
   if(!keyPattern.test(id)) return null;

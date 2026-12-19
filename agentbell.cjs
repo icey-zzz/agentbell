@@ -9,7 +9,7 @@ function main(args) {
   const json=args.includes('--json');
   const report=(data,message)=>console.log(json?JSON.stringify(data):message);
   if(action==='targets') {
-    const list=require('./focus.cjs').list();
+    const list=require('./focus.cjs').list(args.includes('--titles'));
     report(list,JSON.stringify(list));
     return;
   }

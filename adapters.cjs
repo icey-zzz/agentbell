@@ -11,8 +11,10 @@ const geminiEvents = {
 const adapters = {
   codex: {hooks:providers.codex.events, kind:input=>input.hook_event_name},
   claude: {
-    hooks:[...providers.codex.events,'Notification','PostToolUseFailure','StopFailure','ElicitationResult'],
+    hooks:[...providers.codex.events,'SessionStart','Notification','PostToolUseFailure','StopFailure','ElicitationResult'],
     kind(input) {
+      // Compaction continues the same turn and must not clear a pending request.
+      if (input.hook_event_name==='SessionStart' && input.source==='compact') return null;
       if (input.hook_event_name!=='Notification') return input.hook_event_name;
       // idle_prompt is commonly sent after a normal turn. Never infer a question from prose.
       if (input.notification_type==='permission_prompt') return 'PermissionPrompt';

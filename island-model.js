@@ -68,7 +68,8 @@ const BellIsland = (() => {
       this.settings=true;
       this.due=0;
     }
-    expand(tab,now) {
+    expand(tab,now,automatic=false) {
+      this.automatic=automatic;
       this.settings=false;
       this.open=true;
       this.tab=tab;
@@ -116,13 +117,13 @@ const BellIsland = (() => {
       if(!fresh) return false;
       // Never replace a list underneath the user's pointer.
       if(this.open && this.inside) return false;
-      this.expand('todo',now);
+      this.expand('todo',now,true);
       this.focusId=fresh.id;
       return true;
     }
     layout(view,demo,now,maxHeight) {
       const todo=view.all.filter(pending);
-      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:view.readOnly?328:285};
+      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:demo?285:328};
       if(!this.open) return {open:false,count:todo.length};
       const all=this.tab==='all';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);
@@ -137,8 +138,9 @@ const BellIsland = (() => {
         this.focusId='';
       }
       this.page=Math.max(0,Math.min(this.page,pages-1));
+      const reveal=all || !!detail || !this.automatic;
       const rows=list.slice(this.page*capacity,(this.page+1)*capacity).map(r=>({
-        id:r.id,token:token(r),name:safeName(r,demo,all||!!detail),source:r.source,short:r.short,
+        id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?
