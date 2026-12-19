@@ -119,8 +119,9 @@ const BellMenu = ((engine, examples) => {
 
   // A selected Codex log owns the Codex rows in this read-only view.
   // Never add a second copy from its hooks or mutate the cached signal feed.
-  function withPeers(logs,signals) {
-    const others=signals.sessions.filter(s=>s.source!=='codex');
+  function withPeers(logs,signals,recent=false) {
+    const covered=new Set(logs.sessions.map(s=>s.id));
+    const others=signals.sessions.filter(s=>s.source!=='codex' || (recent && !covered.has(s.id)));
     return {sessions:logs.sessions.concat(others),note:[logs.note,signals.note].filter(Boolean).join(' · ')};
   }
 

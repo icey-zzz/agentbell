@@ -672,6 +672,26 @@ test('Current Codex uses its exact ID, never a recent, ambiguous or linked file'
   assert.throws(()=>locate(env));
 });
 
+test('Recent discovery skips old, linked and ambiguous rollouts and shares the Codex hook identity',t=>{
+  const {dir,env}=home(t);
+  const {recent}=require('./current.cjs');
+  const id='22225678-1234-7123-8123-123456789abc';
+  env.CODEX_HOME=path.join(dir,'.codex');
+  const root=path.join(env.CODEX_HOME,'sessions','2026','01','12');
+  assert.deepEqual(recent(env),[]);
+  fs.mkdirSync(root,{recursive:true});
+  const file=path.join(root,'rollout-2026-01-12T10-00-00-'+id+'.jsonl');
+  const other=s=>file.replace('9abc',s);
+  for(const p of [file,other('9def'),other('a000'),file.replace('01-12','01-11')]) fs.writeFileSync(p,'');
+  fs.symlinkSync(file,other('aaa1'));
+  fs.linkSync(other('a000'),other('a010'));
+  fs.utimesSync(other('9def'),new Date(1),new Date(1));
+  const key='codex:'+project({session_id:id,hook_event_name:'UserPromptSubmit'}).session;
+  assert.deepEqual(recent(env),[{file,key}]);
+  fs.writeFileSync(file.replace('T10','T11'),'');
+  assert.deepEqual(recent(env),[]);
+});
+
 test('Only dated Codex home rollouts can match titles, always by full ID',()=>{
   const id='12345678-1234-7123-8123-123456789abc';
   const home='/example/.codex';
@@ -768,6 +788,37 @@ test('The cat and running count flank the notch and the top edge ignores the Doc
   assert.equal(flat.compactX+flat.compact/2,flat.center);
   assert.equal(flat.center,-800);
   assert.equal(flat.top,810);
+});
+test('Menu-only panel anchors below the cat and keeps its edges on the visible display',()=>{
+  const screen={origin:{x:0,y:87},size:{width:1512,height:862}};
+  const item={origin:{x:893,y:949},size:{width:52,height:33}};
+  const g=island.menuGeometry(screen,item);
+  assert.equal(g.top,944);
+  assert.equal(g.x+g.expanded/2,919);
+  screen.origin.x=-1512;
+  item.origin.x=-1511;
+  assert.equal(island.menuGeometry(screen,item).x,-1504);
+  item.origin.x=-53;
+  const edge=island.menuGeometry(screen,item);
+  assert.equal(edge.x+edge.expanded,-8);
+  item.origin.y=-22;
+  assert.equal(island.menuGeometry(screen,item).top,944);
+});
+test('All pages are reachable from the menu and inspecting a card preserves its list page',()=>{
+  const {sheet,add,update}=harness();
+  for(let i=0;i<19;i++) add('log-'+i,'UserPromptSubmit');
+  sheet.expand('all',base);
+  sheet.page=3;
+  const last=update().layout;
+  assert.equal(last.rows.length,1);
+  assert.equal(last.total,19);
+  sheet.detail=last.rows[0].id;
+  const detail=update().layout;
+  assert.equal(detail.page,0);
+  assert.equal(detail.pages,1);
+  assert.equal(detail.rows[0].id,last.rows[0].id);
+  sheet.detail='';
+  assert.equal(update().layout.page,3);
 });
 test('Preferences ignore unrecognized data and survive source changes',()=>{
   const sheet=new island.State({delay:15,hover:false,motion:false,finish:true,secret:'ignore'});
@@ -1075,6 +1126,19 @@ test('Mixing selected logs with other hosts excludes Codex hooks without changin
   assert.equal(menuModel.withPeers(logs,{sessions:[],note:'offline'}).sessions[0],log);
 });
 
+test('Recent view deduplicates only matching Codex rollouts and preserves hook-only tasks',()=>{
+  const id='codex:0123456789ab';
+  const log={id,source:'codex',name:'first',events:[event('task_started')]};
+  const hooks=[{...log,events:[event('Stop')]},{...log,id:'codex:000012340000'},
+    {...log,id:'claude:0123456789ab',source:'claude',events:[event('PermissionPrompt')]}];
+  const mixed=menuModel.withPeers({sessions:[log]},{sessions:hooks},true);
+  const view=menuModel.snapshot(mixed,base,new Inbox());
+  assert.equal(view.all.length,3);
+  assert.equal(view.counts.busy,2);
+  assert.equal(view.counts.wait,1);
+  assert.equal(view.counts.done,0);
+  assert.equal(hooks.length,3);
+});
 test('A closed session retains a previously seen title in the view but never a return target',()=>{
   const seen=new Map(),id='claude:0123456789ab';
   const paint=(kind,target,show=true)=>{

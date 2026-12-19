@@ -2,14 +2,14 @@
 # Run plain JavaScript in the built-in macOS script host. No install or build.
 set -eu
 usage() {
-  echo 'Usage: ./AgentBell.command [--menu] [--demo | --current] or ./AgentBell.command --self-test | --timing-test' >&2
+  echo 'Usage: ./AgentBell.command [--menu] [--demo | --current | --recent] or ./AgentBell.command --self-test | --timing-test' >&2
   exit 2
 }
 mode='' placement=''
 for option in "$@"; do
   case "$option" in
     --menu) [ -z "$placement" ] || usage; placement=$option ;;
-    --demo|--current|--self-test|--timing-test) [ -z "$mode" ] || usage; mode=$option ;;
+    --demo|--current|--recent|--self-test|--timing-test) [ -z "$mode" ] || usage; mode=$option ;;
     *) usage ;;
   esac
 done
@@ -28,8 +28,10 @@ if [ -z "$node_bin" ]; then
     if [ -x "$bin" ]; then node_bin=$bin; break; fi
   done
 fi
+if [ "$mode" = --recent ] || [ "$mode" = --current ]; then
+  if [ -z "$node_bin" ]; then echo '需要 Node.js 来定位 Codex 会话。' >&2; exit 1; fi
+fi
 if [ "$mode" = --current ]; then
-  if [ -z "$node_bin" ]; then echo '需要 Node.js 来定位当前 Codex 会话。' >&2; exit 1; fi
   AGENTBELL_CURRENT_LOG=$("$node_bin" ./current.cjs)
   export AGENTBELL_CURRENT_LOG
 fi

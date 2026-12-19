@@ -1,5 +1,5 @@
 // One nonactivating AppKit panel. No web view, global event taps or screen capture.
-function createIslandPanel(target,iconFor) {
+function createIslandPanel(target,iconFor,statusButton) {
   const panel=$.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(0,0,140,28),$.NSWindowStyleMaskNonactivatingPanel,$.NSBackingStoreBuffered,false);
   panel.opaque=false;
@@ -28,7 +28,7 @@ function createIslandPanel(target,iconFor) {
   const buttons=new Map();
   // Use the 64-bit AppKit alignment values consistently across JXA versions.
   const center=1,right=2;
-  let generation=0,stamp='',canvas,height,offset=0;
+  let generation=0,stamp='',canvas,height,cap,offset=0;
   // Coordinates within the panel are expressed from the top left.
   function rect(x,y,w,h) { return $.NSMakeRect(x,height-offset-y-h,w,h); }
   function box(x,y,w,h,r,bg) {
@@ -200,11 +200,11 @@ function createIslandPanel(target,iconFor) {
     }
     const footer=v.height-60;
     line(footer);
-    const source=v.demo?'模拟会话':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
+    const source=v.demo?'模拟会话':controls.recent?'近 24 小时 · 只读':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+19,286,13,gray);
     if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
-  function topBar(v,w,{band,catWidth,countWidth}) {
+  function topBar(v,w,{band,catWidth,countWidth},inMenu) {
     const mid=Math.floor(band/2);
     catSize=v.open?24:18;
     const catX=v.open?18:(catWidth-catSize)/2;
@@ -217,6 +217,9 @@ function createIslandPanel(target,iconFor) {
       expand.toolTip=v.running+' running · 点击展开';
     } else {
       label('AgentBell',48,mid-9,80,13,white,0.3);
+      const moreX=inMenu?w-152:114;
+      glyph('ellipsis.circle',moreX+7,mid-9,18,18,gray);
+      button('more','',moreX,0,32,band,null,null,white,13,'更多 · 会话来源、操作和退出');
       const back=v.settings;
       glyph(back?'chevron.left':'gearshape',w-108,mid-9,18,18,gray);
       label(back?'返回':'设置',w-87,mid-9,36,12,gray,0.15);
@@ -225,16 +228,20 @@ function createIslandPanel(target,iconFor) {
     }
   }
   function display(state,view,demo,now,controls={}) {
-    const screen=$.NSScreen.screens.objectAtIndex(0);
-    const v=state.layout(view,demo,now,screen.visibleFrame.size.height-16,controls.islandMode);
-    const g=BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
+    const inMenu=!controls.islandMode;
+    const win=inMenu && statusButton.window;
+    const screen=win && ObjC.unwrap(win.screen) ? win.screen : $.NSScreen.screens.objectAtIndex(0);
+    const anchor=inMenu && BellIsland.menuGeometry(screen.visibleFrame,win.frame);
+    const available=inMenu?anchor.top-screen.visibleFrame.origin.y-anchor.band:screen.visibleFrame.size.height;
+    const v=state.layout(view,demo,now,available-16,controls.islandMode);
+    const g=anchor || BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
       screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea,v.running);
     v.readOnly=view.readOnly;
     const width=v.open?g.expanded:g.compact;
     height=g.band+(v.open?v.height:0);
-    const x=v.open?Math.round(g.center-width/2):g.compactX;
+    const x=inMenu?g.x:v.open?Math.round(g.center-width/2):g.compactX;
     const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
-    const key=JSON.stringify([g,v,demo,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
+    const key=JSON.stringify([g,v,demo,view.canDiscover,view.recent,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
     stopRing();
     const old=canvas;
@@ -252,14 +259,15 @@ function createIslandPanel(target,iconFor) {
       canvas=content;
       const black=box(0,0,width,height,12,dark);
       black.autoresizingMask=$.NSViewWidthSizable|$.NSViewHeightSizable;
-      const cap=box(0,0,width,13,0,dark);
+      cap=box(0,0,width,13,0,dark);
       cap.autoresizingMask=$.NSViewWidthSizable|$.NSViewMinYMargin;
     }
+    cap.hidden=inMenu;
     const dx=animate?x-start.origin.x:0;
     const dy=animate?start.size.height-height:0;
     canvas=$.NSView.alloc.initWithFrame($.NSMakeRect(dx,dy,width,height));
     buttons.clear();
-    topBar(v,width,g);
+    topBar(v,width,g,inMenu);
     offset=g.band;
     if(v.open) {
       if(v.settings) drawSettings(v,state.prefs,controls,reduced);
@@ -289,7 +297,11 @@ function createIslandPanel(target,iconFor) {
   function drawContent(v,view) {
     button('todo','待处理  '+v.count,14,7,90,34,null,null,v.all?gray:white,14);
     button('all','全部会话  '+v.total,108,7,112,34,null,null,v.all?white:gray,14);
-    if(v.readOnly) label('只读进度',340,14,130,12,gray,0.25,right);
+    if(view.canDiscover) {
+      if(v.readOnly) label('只读',268,14,48,12,gray,0.25,right);
+      const recent=button('recent','汇总近 24 小时',330,9,140,30,null,fill,white,12);
+      recent.toolTip='只读查看近期 Codex 日志和已接入的助手，切换后暂停桌面提醒';
+    } else if(v.readOnly) label(view.recent?'近 24 小时 · 只读':'只读进度',310,14,160,12,gray,0.25,right);
     if(v.demo) label('演示模式',340,14,130,12,amber,0.25,right);
     line(49);
     box(v.all?116:23,48,v.all?96:72,2,1,white);

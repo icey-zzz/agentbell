@@ -46,6 +46,19 @@ const BellIsland = (() => {
     return {top,center,gap,band,catWidth,countWidth,compact,compactX,expanded:Math.max(492,gap+264)};
   }
 
+  // Position the same expanded panel below the status item, clear of the
+  // menu bar and the Dock. AppKit may still be positioning a new status item.
+  function menuGeometry(visible,anchor) {
+    const left=visible.origin.x, right=left+visible.size.width;
+    const top=visible.origin.y+visible.size.height;
+    const width=492, margin=8;
+    const mid=anchor.origin.x+anchor.size.width/2;
+    const valid=mid>=left && mid<=right && Math.abs(anchor.origin.y-top)<64;
+    const x=Math.max(left+margin,Math.min(Math.round(mid-width/2),right-margin-width));
+    return {x:valid?x:right-margin-width,top:(valid?Math.min(top,anchor.origin.y):top)-5,
+      band:38,expanded:width};
+  }
+
   const delays=[3,7,15,0];
   function preferences(values={}) {
     return {hover:values?.hover!==false,motion:values?.motion!==false,
@@ -144,9 +157,11 @@ const BellIsland = (() => {
         if(i>=0) this.page=Math.floor(i/capacity);
         this.focusId='';
       }
-      this.page=Math.max(0,Math.min(this.page,pages-1));
+      // A single detail card has only one page. Keep the list page for Back.
+      if(!detail) this.page=Math.max(0,Math.min(this.page,pages-1));
+      const page=detail?0:this.page;
       const reveal=all || !!detail || !this.automatic;
-      const rows=list.slice(this.page*capacity,(this.page+1)*capacity).map(r=>({
+      const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
@@ -157,9 +172,9 @@ const BellIsland = (() => {
       const footer=demo || pages>1;
       const height=54+(rows.length?stride*rows.length:88)+(footer?44:5);
       return {open:this.open,all,detail:!!detail,demo,total:view.all.length,count:todo.length,
-        rows,timeline,stride,page:this.page,pages,footer,height};
+        rows,timeline,stride,page,pages,footer,height};
     }
   }
-  return {State,token,pending,elapsed,safeName,geometry,preferences,delays};
+  return {State,token,pending,elapsed,safeName,geometry,menuGeometry,preferences,delays};
 })();
 if(typeof module!=='undefined') module.exports=BellIsland;

@@ -8,6 +8,10 @@ function main(args) {
   const action=args.shift()||'doctor';
   const json=args.includes('--json');
   const report=(data,message)=>console.log(json?JSON.stringify(data):message);
+  if(action==='recent' && json) {
+    console.log(JSON.stringify(require('./current.cjs').recent()));
+    return;
+  }
   if(action==='targets') {
     const list=require('./focus.cjs').list(args.includes('--titles'));
     report(list,JSON.stringify(list));

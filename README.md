@@ -13,7 +13,7 @@ For the v0.5 alpha with the top panel, use **Code → Download ZIP** on the **ma
 | Try it | What to open |
 | --- | --- |
 | Any desktop browser | Open the extracted [index.html](index.html) locally. Select **模拟新提醒** and follow **查看会话** to the newly flagged session. |
-| macOS top panel | Double-click [Demo.command](Demo.command) or run the command below. Keep the terminal open. Choose **退出 AgentBell** in the menu bar to quit. |
+| macOS top panel | Double-click [Demo.command](Demo.command) or run the command below. Keep the terminal open. Choose **⋯ → 退出 AgentBell** in the panel to quit. |
 | Live monitoring | Use Node.js 22+ and follow [Connect your agents](#connect-your-agents). |
 
 ```sh
@@ -28,19 +28,27 @@ Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THR
 
 Expand the read-only list for the Codex session title and short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
 
-Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row in the cat menu for a temporary override. Clear it to restore the name. Codex stays unchanged.
+Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row under **⋯ → 会话操作与历史** for a temporary override. Clear it to restore the name. Codex stays unchanged.
 
 Open **全部会话 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
-The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the cat menu.
+The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the **⋯** menu.
 
-Pick one to eight logs with **选择 Codex 日志…**. In the cat menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view does not send approval alerts or jump to terminals. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
+Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view does not send approval alerts or jump to terminals. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
 
 ## Menu bar only
 
-Click the cat and choose **仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary, click to browse sessions, or choose **显示灵动岛** to restore the top panel.
+Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens **全部会话** below the icon with the same cards, pending list, details and page controls as the top panel. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.
 
 You can also use **设置… → 常驻显示**. Your choice stays on this Mac and follows you across log selections. To try it for one launch, run `./AgentBell.command --current --menu` or `./AgentBell.command --demo --menu`. The flag alone leaves the saved preference intact.
+
+### See recent sessions
+
+Choose **汇总近 24 小时** in either panel or run `./AgentBell.command --recent --menu` (macOS, Node.js 22+). The current-thread and manual selection modes stay scoped to their logs until you switch.
+
+Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It reads at most the last 16 MiB of each on first load and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours.
+
+This local view is read-only. To resume hook notifications and return actions, choose **⋯ → 返回本地信号**.
 
 ## Top panel and settings
 
