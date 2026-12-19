@@ -70,6 +70,8 @@ function run(argv) {
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   const bar = $.NSStatusBar.systemStatusBar;
   const item = bar.statusItemWithLength($.NSVariableStatusItemLength);
+  // Avoid inheriting another osascript menu extra's generic Item-0 identity.
+  item.autosaveName=testing?'AgentBell-SelfTest':'AgentBell';
   // A 1 → 0 transition should not nudge adjacent menu extras.
   item.button.font = $.NSFont.monospacedDigitSystemFontOfSizeWeight(13,0);
   const scratch = testing ? ObjC.unwrap($.NSTemporaryDirectory()) + 'agentbell-' +
@@ -210,10 +212,15 @@ function run(argv) {
     paintIsland();
     scheduleIsland();
   }
+  // Reveal the only entry point on launch or placement change, never on a poll.
+  function revealMenuOnly() {
+    if(!islandMode && !item.visible) item.visible=true;
+  }
   function setPlacement(useIsland,fromSettings=false) {
     if(!fromSettings) hideIsland();
     if(!demo) menuLaunch=false;
     islandMode=sheet.prefs.island=useIsland;
+    revealMenuOnly();
     saveSettings();
     refresh();
   }
@@ -707,7 +714,10 @@ function run(argv) {
     press('titles');
     press('hover');
     press('delay-15');
+    item.visible=false;
+    assert(!item.visible,'simulate hidden status item');
     press('view-menu');
+    assert(item.visible,'menu-only mode reveals a hidden status item');
     assert(!sheet.prefs.hover && sheet.prefs.delay===15 && !islandMode && sheet.settings,'live settings');
     assert(!alerts && !find('hover') && find('alerts'),'switching to the menu keeps notifications off');
     press('return');
@@ -880,6 +890,7 @@ function run(argv) {
     return 'PASS AgentBell macOS · menu-only cat and running count, screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
   }
   try {
+    revealMenuOnly();
     if(currentPath) switchSource(false,[currentPath]);
     else refresh();
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
