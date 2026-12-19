@@ -24,7 +24,7 @@ Try **模拟新授权请求** in the panel. The waiting count goes from one to t
 
 ## Follow this Codex thread
 
-Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds. The collapsed strip shows the cat, a dot and the running count. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
+Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds. When collapsed, the cat sits to the left of the camera and the running count to the right. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
 
 Expand the read-only list for the Codex session title and short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
 
@@ -40,7 +40,7 @@ Pick one to eight logs with **选择 Codex 日志…**. In the cat menu, **同�
 
 - The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
 - Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
-- The green count includes only running sessions across all pages. A gray zero means none are running. The separate menu bar badge still counts sessions requiring attention.
+- The green count includes only running sessions across all pages. The single-digit view uses 20 points on either side of the notch. Only the number side grows for extra digits. A gray zero means none are running. The separate menu bar badge still counts sessions requiring attention.
 - A new prompt opens the panel without taking keyboard focus. Use the gear on the expanded panel or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.

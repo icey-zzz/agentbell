@@ -718,23 +718,28 @@ test('Current Codex retains turn boundaries, ignores prompt text, hook lookalike
   assert.equal(tick('task_complete','two'),'done');
 });
 
-test('Notch wings sit outside the camera and the top edge ignores the Dock',()=>{
+test('The cat and running count flank the notch and the top edge ignores the Dock',()=>{
   const frame={origin:{x:0,y:0},size:{width:1512,height:982}};
   const left={origin:{x:0,y:950},size:{width:663,height:32}};
   const right={origin:{x:848,y:950},size:{width:664,height:32}};
   const g=island.geometry(frame,32,left,right);
   assert.equal(g.top,982);
   assert.equal(g.band,33);
-  assert.equal(g.wing,34);
-  assert.equal(g.compact,253);
-  assert.equal(g.center-g.compact/2+g.wing,663);
-  assert.equal(g.center+g.compact/2-g.wing,848);
-  assert.equal(island.geometry(frame,32,left,right,12).compact,269);
-  assert.equal(island.geometry(frame,32,left,right,100).compact,285);
+  assert.equal(g.center,755.5);
+  assert.equal(g.compact,225);
+  for(const [running,width] of [[0,20],[1,20],[9,20],[10,28],[88,28],[888,36]]) {
+    const strip=island.geometry(frame,32,left,right,running);
+    assert.equal(strip.catWidth,20);
+    assert.equal(strip.countWidth,width);
+    assert.equal(strip.compactX+strip.catWidth,663);
+    assert.equal(strip.compactX+strip.compact-strip.countWidth,848);
+    assert.equal(strip.center,g.center);
+  }
   assert.ok(g.expanded>g.compact);
   const flat=island.geometry({origin:{x:-1600,y:-90},size:{width:1600,height:900}},0);
   assert.equal(flat.gap,0);
-  assert.equal(flat.compact,68);
+  assert.equal(flat.compact,40);
+  assert.equal(flat.compactX+flat.compact/2,flat.center);
   assert.equal(flat.center,-800);
   assert.equal(flat.top,810);
 });

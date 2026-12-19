@@ -36,12 +36,14 @@ const BellIsland = (() => {
     const a=left && left.origin.x+left.size.width, b=right?.origin.x;
     const cutout=topInset>0 && b>a && a>frame.origin.x && b<frame.origin.x+frame.size.width;
     const center=cutout?(a+b)/2:frame.origin.x+frame.size.width/2;
-    const gap=cutout?Math.ceil(b-a):0;
+    const gap=cutout?Math.ceil(b)-Math.floor(a):0;
     const band=cutout?Math.max(30,Math.ceil(topInset)+1):26;
-    // Just the cat on the left and a dot with the exact count on the right.
-    const wing=34+8*(String(running).length-1);
-    const compact=gap+2*wing;
-    return {top,center,gap,band,wing,compact,expanded:Math.max(492,gap+264)};
+    // Pin the cat at the left edge of the camera. Only the number needs
+    // extra space as the session count grows.
+    const catWidth=20, countWidth=20+8*(String(running).length-1);
+    const compact=catWidth+gap+countWidth;
+    const compactX=cutout?Math.floor(a)-catWidth:Math.round(center-compact/2);
+    return {top,center,gap,band,catWidth,countWidth,compact,compactX,expanded:Math.max(492,gap+264)};
   }
 
   const delays=[3,7,15,0];

@@ -691,7 +691,7 @@ function run(argv) {
     const top=screen.frame.origin.y+screen.frame.size.height;
     const atTop=()=>Math.abs(island.panel.frame.origin.y+island.panel.frame.size.height-top)<1;
     assert(atTop() && !sheet.open && find('expand') && !find('settings'),'compact at physical screen edge');
-    assert(ObjC.unwrap(find('expand').toolTip)==='执行中 0 个会话，展开','empty running count');
+    assert(ObjC.unwrap(find('expand').toolTip)==='0 running · 点击展开','empty running count');
     for(const name of ['agentbell','left','right',...Object.keys(AgentBell.providers)])
       assert(iconFor(name,20)?.isValid,'bundled icon '+name);
     click('设置…');
@@ -806,7 +806,7 @@ function run(argv) {
     click('仅看所选 Codex 会话');
     assert(!peers && current.all.length===1,'restore selected logs');
     press('collapse');
-    assert(ObjC.unwrap(find('expand').toolTip)==='执行中 1 个会话，展开','one running log');
+    assert(ObjC.unwrap(find('expand').toolTip)==='1 running · 点击展开','one running log');
     press('expand');
     press('settings');
     assert(sheet.settings && find('finishAlert') && !find('send-system'),'expanded gear and read-only settings');

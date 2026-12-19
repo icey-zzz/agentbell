@@ -52,14 +52,14 @@ function createIslandPanel(target,iconFor) {
 
   // Only the paw and bell change pose. No idle timer or perpetual animation.
   const poses=['left','right','left','right','agentbell'];
-  let cat,ringTimer,pose=0;
+  let cat,catSize,ringTimer,pose=0;
   function stopRing() {
     if(ringTimer) { ringTimer.invalidate; ringTimer=null; }
-    if(cat) cat.image=iconFor('agentbell',24);
+    if(cat) cat.image=iconFor('agentbell',catSize);
     pose=0;
   }
   function ringTick() {
-    const image=iconFor(poses[pose++],24);
+    const image=iconFor(poses[pose++],catSize);
     if(!image || !cat || pose>=poses.length) {stopRing();return;}
     cat.image=image;
   }
@@ -96,6 +96,7 @@ function createIslandPanel(target,iconFor) {
     if(description && !text) b.toolTip=description;
     buttons.set(generation,{action,row,button:b});
     canvas.addSubview(b);
+    return b;
   }
   function line(y) { box(20,y,452,1,0,0x2c2c30); }
   function drawRow(r,y,v) {
@@ -193,16 +194,17 @@ function createIslandPanel(target,iconFor) {
     label(source,20,footer+19,286,13,gray);
     if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
-  function topBar(v,w,band,wing) {
+  function topBar(v,w,{band,catWidth,countWidth}) {
     const mid=Math.floor(band/2);
-    const catX=v.open?18:(wing-24)/2;
-    cat=picture('agentbell',catX,mid-12,24);
-    if(!cat) glyph('bell.fill',catX+3,mid-9,18,18,amber,'AgentBell');
+    catSize=v.open?24:18;
+    const catX=v.open?18:(catWidth-catSize)/2;
+    cat=picture('agentbell',catX,mid-catSize/2,catSize);
+    if(!cat) glyph('bell.fill',v.open?21:catX,mid-9,18,18,amber,'AgentBell');
     if(!v.open) {
-      const tint=v.running?status.busy:gray;
-      box(w-wing+4,mid-3,6,6,3,tint);
-      label(String(v.running),w-wing+12,mid-10,wing-19,13,tint,0.32,center);
-      button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话，展开');
+      label(String(v.running),w-countWidth,mid-9,countWidth,12,v.running?status.busy:gray,0.3,center);
+      const expand=button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话，展开');
+      // Keep the meaning available on hover without spending a menu-bar slot.
+      expand.toolTip=v.running+' running · 点击展开';
     } else {
       label('AgentBell',48,mid-9,80,13,white,0.3);
       const back=v.settings;
@@ -220,7 +222,7 @@ function createIslandPanel(target,iconFor) {
     v.readOnly=view.readOnly;
     const width=v.open?g.expanded:g.compact;
     height=g.band+(v.open?v.height:0);
-    const x=Math.round(g.center-width/2);
+    const x=v.open?Math.round(g.center-width/2):g.compactX;
     const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
     const key=JSON.stringify([g,v,demo,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
@@ -243,11 +245,11 @@ function createIslandPanel(target,iconFor) {
       const cap=box(0,0,width,13,0,dark);
       cap.autoresizingMask=$.NSViewWidthSizable|$.NSViewMinYMargin;
     }
-    const dx=animate?(start.size.width-width)/2:0;
+    const dx=animate?x-start.origin.x:0;
     const dy=animate?start.size.height-height:0;
     canvas=$.NSView.alloc.initWithFrame($.NSMakeRect(dx,dy,width,height));
     buttons.clear();
-    topBar(v,width,g.band,g.wing);
+    topBar(v,width,g);
     offset=g.band;
     if(v.open) {
       if(v.settings) drawSettings(v,state.prefs,controls,reduced);
