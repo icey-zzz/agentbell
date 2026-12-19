@@ -31,7 +31,7 @@ test('Ignore a late finish for an older turn',()=>{
 test('Interrupted and finished turns close even when statistics follow',()=>{
   for(const k of ['turn_aborted','task_complete','turn_complete']){
     const ev=read([native('turn_started'),native(k),native('token_count')]);
-    assert.equal(classify(ev,now).state,'done');
+    assert.equal(classify(ev,now).state,k==='turn_aborted'?'interrupted':'done');
   }
 });
 test('Truncated record is retried by the next read, garbage lines are counted',()=>{
@@ -183,7 +183,7 @@ test('The native feed and manually opened logs never impersonate each other',()=
   assert.equal(feed.sessions[0].name,'项目 A · '+signal.session.slice(0,8));
   const picked=menu.combineLogs([menu.decode(raw,false,'日志 1'),menu.decode(native('turn_complete'),false,'日志 2')]);
   const view=menu.snapshot(picked,now,new Inbox());
-  assert.deepEqual(view.counts,{wait:0,verify:0,failed:0,busy:1,unknown:0,done:1});
+  assert.deepEqual(view.counts,{wait:0,verify:0,failed:0,busy:1,interrupted:0,unknown:0,done:1});
   assert.equal(view.title,'');
 });
 test('Counts and priority survive the twelve visible row limit',()=>{

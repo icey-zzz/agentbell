@@ -1,5 +1,5 @@
 'use strict';
-// Platform independent. Only an explicit prompt or a requested reminder may interrupt work.
+// Platform independent. Read-only completion cards are opt-in, never permission requests.
 const BellIsland = (() => {
   const pending = r => !r.muted && (r.state==='wait' || !!r.reminder);
   // A stale button must never affect a newer request in the same session.
@@ -12,9 +12,48 @@ const BellIsland = (() => {
     if(seconds<3600) return Math.floor(seconds/60)+' 分 '+String(seconds%60).padStart(2,'0')+' 秒';
     return Math.floor(seconds/3600)+' 时 '+Math.floor(seconds%3600/60)+' 分';
   }
+  // Rollouts only. Display clock times, never raw IDs or event payloads.
+  function progressLines(row,now) {
+    const p=row.progress;
+    const lines=[];
+    const clock=ts=>{
+      const d=new Date(ts);
+      return [d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+    };
+    const add=(name,ts)=>lines.push({name,time:clock(ts)});
+    if(p?.start && p.start<=(p.end||now)) {
+      add('本轮开始',p.start);
+      const seen=p.activity||p.usage;
+      if(seen>=p.start && seen<=(p.end||now)) add(p.activity?'最近进度':'最近用量更新',seen);
+      if(p.end) add(row.state==='interrupted'?'本轮中断':'本轮结束',p.end);
+    }
+    if(!lines.length && row.ts && row.ts<=now) add('最后信号',row.ts);
+    return lines;
+  }
+  // A notch divides the menu bar into two usable regions. Never put controls behind the camera.
+  function geometry(frame, topInset, left, right) {
+    const top=frame.origin.y+frame.size.height;
+    const a=left && left.origin.x+left.size.width, b=right?.origin.x;
+    const cutout=topInset>0 && b>a && a>frame.origin.x && b<frame.origin.x+frame.size.width;
+    const center=cutout?(a+b)/2:frame.origin.x+frame.size.width/2;
+    const gap=cutout?Math.ceil(b-a):0;
+    const band=cutout?Math.max(30,Math.ceil(topInset)+1):26;
+    const compact=gap+184;
+    return {top,center,gap,band,compact,expanded:Math.max(492,gap+264)};
+  }
+
+  const delays=[3,7,15,0];
+  function preferences(values={}) {
+    return {hover:values?.hover!==false,motion:values?.motion!==false,
+      delay:delays.includes(values?.delay)?values.delay:7,finish:values?.finish===true,
+      island:values?.island!==false,alerts:values?.alerts!==false};
+  }
+
   class State {
-    constructor() { this.reset(); }
+    constructor(values) { this.prefs=preferences(values); this.reset(); }
     reset() {
+      this.settings=false;
+      this.running=new Set();
       this.open=false;
       this.tab='todo';
       this.page=0;
@@ -24,15 +63,22 @@ const BellIsland = (() => {
       this.ready=false;
       this.focusId='';
     }
+    configure() {
+      this.open=true;
+      this.settings=true;
+      this.due=0;
+    }
     expand(tab,now) {
+      this.settings=false;
       this.open=true;
       this.tab=tab;
       this.focusId='';
       this.page=0;
       this.detail='';
-      this.due=this.inside?0:now+7000;
+      this.due=this.inside || !this.prefs.delay ? 0 : now+this.prefs.delay*1000;
     }
     collapse() {
+      this.settings=false;
       this.open=false;
       this.detail='';
       this.page=0;
@@ -40,8 +86,9 @@ const BellIsland = (() => {
     }
     hover(inside,now) {
       this.inside=inside;
-      if(this.open) this.due=inside?0:now+700;
-      else this.due=inside?now+220:0;
+      if(this.settings) return;
+      if(this.open) this.due=inside || !this.prefs.delay ? 0 : now+700;
+      else this.due=inside && this.prefs.hover ? now+220 : 0;
     }
     tick(now) {
       if(!this.due || now<this.due) return;
@@ -53,6 +100,15 @@ const BellIsland = (() => {
       const before=this.ready;
       this.ready=view.all.some(pending);
       if(this.detail && !view.all.some(r=>r.id===this.detail && (this.tab==='all'||pending(r)))) this.detail='';
+      const finished=view.readOnly && this.prefs.finish && view.all.find(r=>
+        this.running.has(r.id) && r.state==='done' && r.history.at(-1)?.kind==='task_complete');
+      this.running=new Set(view.readOnly ? view.all.filter(r=>r.state==='busy').map(r=>r.id) : []);
+      if(this.settings) return false;
+      if(finished && !this.open) {
+        this.expand('all',now);
+        this.focusId=finished.id;
+        return true;
+      }
       if(!this.ready && before && this.tab==='todo' && !this.detail) this.collapse();
       if(!allow || !view.added.length) return false;
       const added=new Set(view.added);
@@ -66,11 +122,13 @@ const BellIsland = (() => {
     }
     layout(view,demo,now,maxHeight) {
       const todo=view.all.filter(pending);
+      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:285};
       if(!this.open) return {open:false,count:todo.length};
       const all=this.tab==='all';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);
       const list=detail?[detail]:all?view.all:todo;
-      const stride=detail?116:all?60:116;
+      const timeline=detail && view.readOnly ? progressLines(detail,now) : [];
+      const stride=detail?116+(timeline.length?12+24*timeline.length:0):all?60:116;
       const capacity=Math.max(1,Math.min(all?6:3,Math.floor((maxHeight-112)/stride)));
       const pages=Math.max(1,Math.ceil(list.length/capacity));
       if(this.focusId) {
@@ -82,14 +140,17 @@ const BellIsland = (() => {
       const rows=list.slice(this.page*capacity,(this.page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,all||!!detail),source:r.source,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
+        duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
+          (r.progress.end || r.state==='busy') ?
+          (r.progress.end?'用时 ':'已运行 ')+elapsed(r.progress.start,r.progress.end||now):'',
         input:r.state==='wait' && r.reason.includes('交互'),reason:r.reason
       }));
       const footer=demo || pages>1;
       const height=54+(rows.length?stride*rows.length:88)+(footer?44:5);
       return {open:this.open,all,detail:!!detail,demo,total:view.all.length,count:todo.length,
-        rows,stride,page:this.page,pages,footer,height};
+        rows,timeline,stride,page:this.page,pages,footer,height};
     }
   }
-  return {State,token,pending,elapsed,safeName};
+  return {State,token,pending,elapsed,safeName,geometry,preferences,delays};
 })();
 if(typeof module!=='undefined') module.exports=BellIsland;

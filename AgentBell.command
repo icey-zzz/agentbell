@@ -2,8 +2,8 @@
 # Run plain JavaScript in the built-in macOS script host. No install or build.
 set -eu
 case "${1-}" in
-  ''|--demo|--self-test|--timing-test) ;;
-  *) echo 'Usage: ./AgentBell.command [--demo | --self-test | --timing-test]' >&2; exit 2 ;;
+  ''|--demo|--current|--self-test|--timing-test) ;;
+  *) echo 'Usage: ./AgentBell.command [--demo | --current | --self-test | --timing-test]' >&2; exit 2 ;;
 esac
 if [ "$(uname -s)" != Darwin ]; then
   echo 'The menu bar needs macOS. Open index.html for the browser dashboard.' >&2
@@ -18,5 +18,10 @@ if [ -z "$node_bin" ]; then
   for bin in /opt/homebrew/bin/node /usr/local/bin/node; do
     if [ -x "$bin" ]; then node_bin=$bin; break; fi
   done
+fi
+if [ "${1-}" = --current ]; then
+  if [ -z "$node_bin" ]; then echo '需要 Node.js 来定位当前 Codex 会话。' >&2; exit 1; fi
+  AGENTBELL_CURRENT_LOG=$("$node_bin" ./current.cjs)
+  export AGENTBELL_CURRENT_LOG
 fi
 cat engine.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}" "$node_bin"

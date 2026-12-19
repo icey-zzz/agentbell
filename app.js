@@ -7,10 +7,11 @@ const states = {
   verify: ['待核实','系统可能自动处理。请查看原窗口，确认是否需要你。','M12 3a9 9 0 1 0 .01 0M9 9a3 3 0 1 1 4 3l-1 2m0 3h.01'],
   failed: ['执行异常','工具失败后仍可能继续执行，详情以原窗口为准。','M12 3L2 21h20zM12 9v5m0 3h.01'],
   busy: ['执行中','最近观察到活动，等待下一个信号。','M2 12h5l3-8 4 16 3-8h5'],
+  interrupted: ['已中断','中断不会计入待办，也不会触发完成提醒。','M12 3a9 9 0 1 0 .01 0M9 9h6v6H9z'],
   done: ['本轮结束','结束信号只说明本轮停止，无法证明任务成功。','M5 12l5 5L20 7'],
   unknown: ['状态未知','可能在长时间运行，也可能已经离线。请检查原窗口。','M12 3a9 9 0 1 0 .01 0M12 7v5l3 2']
 };
-const keys = Object.keys(states);
+const keys = AgentBell.priority;
 const aliases = new Map();
 let alerts, loadedOnce = false;
 function connectAlerts() {
@@ -75,7 +76,7 @@ function render() {
   $('mode').textContent = demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新';
   $('reset').textContent = demo ? '重置演示' : '断开并返回演示';
   $('headline').textContent = !list.length?'没有可识别的会话':n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':'暂无明确的交互请求';
-  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中。':'请选择 AgentBell 信号文件或 Codex 日志。';
+  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中'+(count('interrupted')?'，'+count('interrupted')+' 个已中断':'')+'。':'请选择 AgentBell 信号文件或 Codex 日志。';
   $('stats').replaceChildren();
   for(const k of keys){
     const btn = item('button','card '+k+(filter===k?' active':''));
@@ -137,7 +138,7 @@ function render() {
     panel.append(rename);
   }
   if (demo) {
-    const next = r.steps[0], btn=item('button','btn',next?('模拟'+({PostToolUse:'工具返回',Stop:'主任务结束',SubagentStop:'子任务结束',PostCompact:'压缩结束',UserPromptSubmit:'新任务开始'})[next.kind]+'　→'):r.id==='preview'?'移除本次模拟':'重新演示这个会话');
+    const next = r.steps[0], btn=item('button','btn',next?('模拟'+({PostToolUse:'工具返回',Stop:'主任务结束',SubagentStop:'子任务结束',PostCompact:'压缩结束',UserPromptSubmit:'新任务开始',task_started:'开始新一轮',task_complete:'本轮结束'})[next.kind]+'　→'):r.id==='preview'?'移除本次模拟':'重新演示这个会话');
     btn.onclick=()=>{
       const original = rows.find(x=>x.id===r.id);
       if (next) {
@@ -152,14 +153,13 @@ function render() {
     panel.append(btn);
   }
 }
-function makeDemo(i) {
-  const row=scenarios.demo()[i];
+function makeDemo(i, row=scenarios.demo()[i]) {
   return {...row,origin:'跨 Agent 演示 · 模拟会话'};
 }
 function notice(s){$('notice').textContent=s;$('notice').hidden=!s}
 function reset(){
   connectAlerts();
-  version++;lastView='';aliases.clear();handles=[];filter='';focusId='';source='demo';rows=[0,1,2,3,4,5].map(makeDemo);
+  version++;lastView='';aliases.clear();handles=[];filter='';focusId='';source='demo';rows=scenarios.demo().map((row,i)=>makeDemo(i,row));
   notice('');render();
 }
 async function refresh() {
@@ -225,6 +225,7 @@ async function pick(){
   $('files').value='';$('files').click();
 }
 function lab(){
+  $('scenarioCount').textContent=scenarios.length;
   const scores=[0,0];
   const head=item('div','benchrow');
   for(const name of ['模拟场景','预期','只看末条','AgentBell'])head.append(item('span','',name));

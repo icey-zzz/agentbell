@@ -22,12 +22,21 @@ For the v0.5 alpha with the top panel, use **Code → Download ZIP** on the **ma
 
 Try **模拟新授权请求** in the panel. The waiting count goes from one to two. Choose **模拟定位** and **模拟已处理** on a request. The remaining card stays visible. The menu bar starts at **演示 3** because it also counts one unverified request and one failure. The demo uses synthetic signals and never opens a real session or posts a system notification.
 
-## Top panel
+## Follow this Codex thread
 
-- Hover over or click the compact bar below the main display’s menu bar. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
-- A new prompt opens the panel without taking keyboard focus. It folds after seven seconds unattended, or after the pointer leaves. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
+Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds and shows the state even when collapsed. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
+
+Open **全部会话 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
+
+The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the bell menu.
+
+## Top panel and settings
+
+- Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
+- A new prompt opens the panel without taking keyboard focus. Use the gear or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
+- For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
-- Automatic cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. These choices last for the current run. The panel and system banners never fire together.
+- Automatic cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
 
 ![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
 
@@ -71,9 +80,12 @@ User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
 | Claude Code permission or interaction notification, or Gemini CLI `ToolPermission` | Waiting for input. The top panel opens by default for new prompts. |
 | Permission request alone, ambiguous result, or prompt older than two minutes | Needs verification. Automatic review may have handled it. No automatic alert. |
 | Explicit tool or turn failure | Inspect the original session. A later successful tool can clear the tool failure. |
+| Explicit `Interrupt` or `turn_aborted` | Interrupted. Clears outstanding prompts for this turn without a badge or completion alert. |
 | Recent work, turn end, incomplete evidence | Running, ended or unknown. An ended turn does not prove success. |
 
-The menu bar badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Switching sources turns off desktop alerts. Snooze, ignore and ad hoc aliases are local to the running view.
+A plain stop, a session closing, or inactivity alone cannot identify an interruption. The status does not imply who interrupted the turn. To try this in the browser demo, select **已中断** and click **模拟开始新一轮**.
+
+The menu bar badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
 
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
@@ -81,7 +93,7 @@ The menu bar badge counts unsilenced sessions in the first three categories. Req
 - **Antigravity** — each conversation has its own row, including subagents. A model response can be followed by more work. A normal `Stop` with `fullyIdle: false` keeps the row running. Only the CLI can use terminal routes. We verified configuration loading in the CLI and tested event handling with synthetic inputs.
 - **Return routes** — a connected Orca terminal, an exact iTerm2 session GUID (macOS Automation permission may be required), or an experimental local Codex thread link after checking its transcript filename. Delivery of a URL does not guarantee selection. Missing, ambiguous or expired targets require manual lookup. No typing, approvals or task launches.
 
-The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected agents. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
+The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected agents. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Except for `--current`, each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
 
 ## Privacy and development
 

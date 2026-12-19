@@ -1,10 +1,10 @@
 // JavaScript for Automation entrypoint. AgentBell.command prepends the shared modules.
 ObjC.import('Cocoa');
 
-function createReader(path, logName = '') {
+function createReader(path, logName = '', follow = false) {
   const fm = $.NSFileManager.defaultManager;
-  const limit = 2 * 1024 * 1024;
-  let key, feed;
+  const limit = (follow ? 16 : 2) * 1024 * 1024;
+  let key, feed, inode, cursor = 0;
 
   function read() {
     if (!fm.fileExistsAtPath(path)) {
@@ -18,25 +18,41 @@ function createReader(path, logName = '') {
     const stamp = [attrs.fileSystemFileNumber,size,attrs.fileModificationDate.timeIntervalSince1970].join('/');
     if (key === stamp && feed) return feed;
 
+    const identity=String(attrs.fileSystemFileNumber);
+    const append=follow && feed && inode===identity && size>cursor && size-cursor<=limit;
     const fd = $.NSFileHandle.fileHandleForReadingAtPath(path);
     if (!ObjC.unwrap(fd)) throw Error('Could not open feed');
     let data;
     try {
       // Include a byte of look-behind so a line at the exact boundary is retained.
-      const off = Math.max(0,size-limit-1);
+      const off = append ? cursor : Math.max(0,size-limit-1);
       fd.seekToFileOffset(off);
       data = fd.readDataOfLength(size-off);
       if (Number(data.length) !== size-off) throw Error('File changed during read');
     } finally { fd.closeFile; }
-    if (size > limit) {
+    if (!append && size > limit) {
       const lf = $('\n').dataUsingEncoding($.NSUTF8StringEncoding);
       const range = data.rangeOfDataOptionsRange(lf,0,$.NSMakeRange(0,data.length));
       const start = range.length ? Number(range.location)+1 : Number(data.length);
       data = data.subdataWithRange($.NSMakeRange(start,data.length-start));
     }
+    let next=size;
+    if(follow && data.length) {
+      // A writer can pause in the middle of a JSON record or a UTF-8 character.
+      const lf = $('\n').dataUsingEncoding($.NSUTF8StringEncoding);
+      const last=data.rangeOfDataOptionsRange(lf,$.NSDataSearchBackwards,$.NSMakeRange(0,data.length));
+      const end=last.length ? Number(last.location)+1 : 0;
+      next-=Number(data.length)-end;
+      data=data.subdataWithRange($.NSMakeRange(0,end));
+    }
     const text = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,$.NSUTF8StringEncoding));
     if (typeof text !== 'string') throw Error('Invalid UTF-8');
-    feed = BellMenu.decode(text,size>limit,logName);
+    if(follow) {
+      const previous=append ? feed.sessions[0]?.events || [] : [];
+      feed=BellMenu.followTurn(previous,text,logName,!append && size>limit);
+      inode=identity;
+      cursor=next;
+    } else feed = BellMenu.decode(text,size>limit,logName);
     key = stamp;
     return feed;
   }
@@ -44,6 +60,9 @@ function createReader(path, logName = '') {
 }
 
 function run(argv) {
+  const currentPath=argv[1]==='--current' ?
+    ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('AGENTBELL_CURRENT_LOG')) : '';
+  if(argv[1]==='--current' && !currentPath) throw Error('没有找到当前会话');
   const root = argv[0], timing=argv[1]==='--timing-test', testing=timing || argv[1]==='--self-test';
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -55,7 +74,7 @@ function run(argv) {
   const read = createReader(file);
   let inbox = new AgentBell.Inbox(), demo = argv[1] === '--demo', step = 0;
   let alerts = !testing && !demo, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
-  let target, logs = [], testQuit = false, didQuit = false;
+  let target, logs = [], following=false, testQuit = false, didQuit = false;
 
   // Pass arguments directly to Node. No shell evaluation or access to host settings in demo/self-test.
   const node=argv[2];
@@ -147,9 +166,42 @@ function run(argv) {
     return e;
   }
   // A single delivery path per prompt. Hover timers run only while a transition is pending.
-  let island, islandTimer, islandMode=true, savedMode=true, islandNotices=0;
-  const sheet=new BellIsland.State(), demoResolved=new Set();
-  function hasIsland() {return islandMode && !logs.length;}
+  // A separate preferences domain keeps presentation choices out of the osascript host.
+  const defaults=testing ? null : $.NSUserDefaults.alloc.initWithSuiteName('app.agentbell.desktop');
+  let saved;
+  if(defaults) {
+    try { saved=JSON.parse(ObjC.unwrap(defaults.stringForKey('island'))); } catch {}
+  }
+  const sheet=new BellIsland.State(saved), demoResolved=new Set();
+  const livePrefs=sheet.prefs;
+  if(demo) sheet.prefs=BellIsland.preferences();
+  let island, islandTimer, islandMode=demo || sheet.prefs.island, islandNotices=0;
+  alerts=alerts && sheet.prefs.alerts;
+  function saveSettings() {
+    if(!defaults || demo) return;
+    defaults.setObjectForKey($(JSON.stringify(BellIsland.preferences(sheet.prefs))),'island');
+  }
+  function hasIsland() {return islandMode || sheet.settings;}
+  function openSettings() {
+    sheet.configure();
+    paintIsland();
+    scheduleIsland();
+  }
+  function applySetting(action) {
+    const p=sheet.prefs;
+    if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length)) {
+      const key=action==='finishAlert'?'finish':action;
+      p[key]=!p[key];
+    } else if(action.startsWith('delay-') && BellIsland.delays.includes(Number(action.slice(6)))) {
+      p.delay=Number(action.slice(6));
+    } else if(!logs.length && !demo && ['send-island','send-system','send-off'].includes(action)) {
+      islandMode=p.island=action!=='send-system';
+      alerts=p.alerts=action!=='send-off';
+      warning='';
+    } else return;
+    saveSettings();
+    refresh();
+  }
   function scheduleIsland() {
     if(islandTimer) { islandTimer.invalidate; islandTimer=null; }
     if(hasIsland() && sheet.due)
@@ -165,12 +217,14 @@ function run(argv) {
     if(!hasIsland()) return;
     try {
       if(!island) island=createIslandPanel(target);
-      island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now());
+      island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now(),{
+        testing,alerts,islandMode,following
+      });
     } catch(error) {
       if(testing) throw error;
       islandMode=false;
       hideIsland();
-      warning='顶部窗口不可用，已切换到系统通知';
+      warning='灵动岛不可用，请从菜单栏查看会话';
     }
   }
   function hoverIsland(inside) {
@@ -187,6 +241,19 @@ function run(argv) {
     const item=island?.buttons.get(Number(sender.tag));
     if(!item || !hasIsland()) return;
     const {action,row}=item;
+    if(action==='settings') {openSettings();return;}
+    if(sheet.settings) {
+      if(action==='setup') {
+        hideIsland();
+        onboarding();
+        refresh();
+      } else if(action==='return' || action==='collapse') {
+        if(!islandMode) hideIsland();
+        else if(action==='return') showIsland();
+        else {sheet.collapse();paintIsland();scheduleIsland();}
+      } else applySetting(action);
+      return;
+    }
     if(action==='advance') {advance();return;}
     if(action==='setup') {sheet.collapse();paintIsland();onboarding();return;}
     if(action==='expand') {showIsland();return;}
@@ -198,7 +265,9 @@ function run(argv) {
       // Re-read before a click, including changes that landed between polls.
       refresh();
       const latest=current.all.find(r=>r.id===row.id);
-      if(!latest || row.token!==BellIsland.token(latest)) return;
+      // Read-only details stay bound to this log even if another progress record arrived.
+      const inspect=action==='visit' && current.readOnly;
+      if(!latest || (!inspect && row.token!==BellIsland.token(latest))) return;
       if(action==='visit') {
         if(demo || !latest.route) sheet.detail=row.id;
         else {
@@ -259,7 +328,7 @@ function run(argv) {
   }
   function draw(view,now) {
     const prefix = demo ? '演示 ' : '';
-    const mode = demo ? '演示模式' : logs.length ? '所选日志' : '本地信号';
+    const mode = demo ? '演示模式' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const title = (prefix+view.title).trim();
     const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,
       view.all.map(r=>[r.id,r.name,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
@@ -313,10 +382,10 @@ function run(argv) {
       more.submenu=all;
     }
     m.addItem($.NSMenuItem.separatorItem);
-    if (!logs.length) {
-      if(islandMode) entry(m,'展开顶部通知','showIsland:','rectangle.topthird.inset.filled');
-      if(!demo) entry(m,islandMode?'改用系统通知':'改用顶部通知','islandMode:','bell');
-    }
+    entry(m,'设置…','settings:','gearshape');
+    if(islandMode) entry(m,'展开灵动岛','showIsland:','rectangle.topthird.inset.filled');
+    if(logs.length) entry(m,islandMode?'隐藏灵动岛':'显示灵动岛','islandMode:','rectangle.topthird.inset.filled');
+    if(!demo && !logs.length) entry(m,islandMode?'改用系统通知':'改用灵动岛','islandMode:','bell');
     if (demo) entry(m,BellMenu.demoButtons[step],'advance:','forward.end');
     else {
       if (!logs.length) entry(m,alerts?'关闭桌面提醒':'开启桌面提醒','toggleAlerts:',alerts?'bell.slash':'bell');
@@ -326,7 +395,7 @@ function run(argv) {
     if (logs.length || demo) entry(m,'返回本地信号','local:','arrow.uturn.left');
     if (!demo) entry(m,'试用模拟会话','demo:','arrow.left.arrow.right');
     entry(m,'打开网页版演示','openBoard:','safari');
-    if(!demo) entry(m,'接入与诊断…','setup:','gearshape');
+    if(!demo) entry(m,'接入与诊断…','setup:','stethoscope');
     entry(m,'接入说明','guide:','questionmark.circle');
     m.addItem($.NSMenuItem.separatorItem);
     entry(m,'退出 AgentBell','quit:','power');
@@ -372,6 +441,7 @@ function run(argv) {
     }
     current = BellMenu.snapshot(feed,now,inbox,Date.now());
     current.step=step;
+    current.readOnly=!!logs.length;
     if(!demo && !testing && !logs.length && node) {
       if(feed!==routesFor || now-lastSweep>=60000) {
         try {routes=helper(['targets']);}
@@ -392,26 +462,30 @@ function run(argv) {
       }
       paintIsland();
     }
-    if (!hasIsland() && !demo && !logs.length && alerts && current.added.length) notify();
+    if (!islandMode && !demo && !logs.length && alerts && current.added.length) notify();
     draw(current,now);
   }
   function switchSource(useDemo, paths = []) {
     hideIsland();
-    if(useDemo) { savedMode=islandMode; islandMode=true; }
-    else if(demo) islandMode=savedMode;
+    sheet.prefs=useDemo ? BellIsland.preferences() : livePrefs;
+    islandMode=useDemo || paths.length>0 || sheet.prefs.island;
     demoResolved.clear();
     demo = useDemo;
+    following=!!currentPath && paths.length===1 && paths[0]===currentPath;
     logs = paths.map((file,i)=>{
       const filename = file.split('/').pop();
       const suffix = filename.match(/^rollout-.*([0-9a-f]{8})\.jsonl$/i);
-      return createReader(file,'日志 '+(i+1)+(suffix?' · '+suffix[1]:''));
+      const follow=file===currentPath;
+      const name=follow?'当前会话':'日志 '+(i+1);
+      return createReader(file,name+(suffix?' · '+suffix[1]:''),follow);
     });
     step = 0;
-    alerts = false;
+    alerts = !testing && !demo && !logs.length && sheet.prefs.alerts;
     warning = '';
     inbox = new AgentBell.Inbox();
     refresh();
     if(demo) showIsland('todo');
+    else if(logs.length && hasIsland() && !following) showIsland('all');
   }
   function choose() {
     const panel = $.NSOpenPanel.openPanel;
@@ -481,17 +555,21 @@ function run(argv) {
         scheduleIsland();
       }),
       'islandAction:':method(actOnIsland),
+      'settings:':method(openSettings),
       'showIsland:':method(function(){showIsland();}),
       'islandMode:':method(function(){
         hideIsland();
         islandMode=!islandMode;
+        if(!logs.length && !demo) {sheet.prefs.island=islandMode;saveSettings();}
         warning='';
         refresh();
       }),
       'snooze:':method(function(sender){mute(sender,true);}),
       'dismiss:':method(function(sender){mute(sender,false);}),
       'refresh:':method(refresh),
-      'toggleAlerts:':method(function(){ refresh(); alerts=!alerts; warning=''; refresh(); }),
+      'toggleAlerts:':method(function(){
+        refresh(); alerts=!alerts; sheet.prefs.alerts=alerts; saveSettings(); warning=''; refresh();
+      }),
       'advance:':method(advance), 'choose:':method(function(){
         try { choose(); }
         catch { warning='无法打开日志，已保留当前来源'; refresh(); }
@@ -553,11 +631,36 @@ function run(argv) {
       assert(islandNotices===1 && simulatedAlerts===0 && !sheet.open && find('expand'),'one panel alert retracted');
       return 'PASS synthetic input · native 3 s timer · visible '+shown+' ms · retracted '+cleared+' ms';
     }
+    const screen=$.NSScreen.screens.objectAtIndex(0);
+    const top=screen.frame.origin.y+screen.frame.size.height;
+    const atTop=()=>Math.abs(island.panel.frame.origin.y+island.panel.frame.size.height-top)<1;
+    assert(atTop() && !sheet.open && find('settings'),'compact at physical screen edge');
+    click('设置…');
+    assert(atTop() && sheet.settings && find('return') && find('send-system'),'settings from menu');
+    press('hover');
+    press('delay-15');
+    press('send-system');
+    assert(!sheet.prefs.hover && sheet.prefs.delay===15 && !islandMode && sheet.settings,'live settings');
+    press('return');
+    assert(!island.panel.visible,'system mode closes island');
+    click('设置…');
+    press('send-off');
+    press('hover');
+    press('delay-7');
+    press('collapse');
+    assert(atTop() && !alerts && sheet.prefs.hover && islandMode && !sheet.open,'settings restored');
     click('试用模拟会话');
-    assert(current.title==='3' && current.rows.length===6,'demo scenes');
+    press('settings');
+    press('delay-3');
+    assert(livePrefs.delay===7 && !find('setup'),'demo settings stay isolated');
+    press('return');
+    assert(current.title==='3' && current.rows.length===7 && current.counts.interrupted===1,'demo scenes');
     assert(island.panel.visible && !island.panel.keyWindow,'nonactivating demo panel');
     press('all');
-    assert(sheet.tab==='all' && find('visit','5'),'all six sessions');
+    assert(sheet.tab==='all' && find('visit','6') && find('next'),'interrupted row and paging');
+    press('next');
+    assert(find('visit','5') && find('prev'),'seventh session');
+    press('prev');
     press('todo');
     press('visit','0');
     assert(sheet.detail==='0','demo focus stays in preview');
@@ -618,9 +721,9 @@ function run(argv) {
     click('立即刷新');
     click('立即刷新');
     assert(simulatedAlerts===1 && islandNotices===1,'one system banner only');
-    click('改用顶部通知');
+    click('改用灵动岛');
     assert(island.panel.visible && !sheet.open,'mode switch does not replay');
-    click('展开顶部通知');
+    click('展开灵动岛');
     const old=find('dismiss');
     signal('PostToolUse');
     signal('UserPromptSubmit');
@@ -632,21 +735,56 @@ function run(argv) {
     const log = JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'task_started'}});
     assert($(log).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary rollout');
     click('选择 Codex 日志…');
-    assert(!island.panel.visible,'log import hides island');
+    assert(island.panel.visible && sheet.open && sheet.tab==='all' && find('visit'),'log import shows progress');
+    assert(current.readOnly && current.rows[0].source==='codex' && !find('snooze'),'read-only Codex log');
     assert(current.counts.busy===1 && current.rows[0].name==='日志 1','rollout selection');
     assert(Number(item.menu.indexOfItemWithTitle('开启桌面提醒'))===-1,'progress-only mode');
+    press('collapse');
+    press('settings');
+    assert(sheet.settings && find('finishAlert') && !find('send-system'),'compact gear and read-only settings');
+    press('finishAlert');
+    press('return');
+    assert(sheet.prefs.finish && sheet.tab==='all' && atTop(),'return to live session');
+    click('隐藏灵动岛');
+    assert(!island.panel.visible,'hide without system banners');
+    click('显示灵动岛');
+    assert(island.panel.visible && find('expand'),'show again');
+    const follow=createReader(scratch,'当前会话',true);
+    const appendChunk=chunk=>{
+      const handle=$.NSFileHandle.fileHandleForWritingAtPath(scratch);
+      try { handle.seekToEndOfFile;handle.writeData($(chunk).dataUsingEncoding($.NSUTF8StringEncoding)); }
+      finally { handle.closeFile; }
+    };
+    const liveState=()=>BellMenu.snapshot(follow(),Date.now(),new AgentBell.Inbox()).all[0]?.state;
+    const done=log.replace('task_started','task_complete');
+    appendChunk('\n'+JSON.stringify({type:'response_item',text:'中'.repeat(720000)})+'\n'+done.slice(0,18));
+    assert(liveState()==='busy','large progress log with partial final line');
+    appendChunk(done.slice(18)+'\n');
+    assert(liveState()==='done','appended completion');
+    appendChunk(log+'\n');
+    assert(liveState()==='busy','next turn');
+    appendChunk(log.replace('task_started','turn_aborted')+'\n');
+    assert(liveState()==='interrupted','appended abort');
+    click('立即刷新');
+    assert(current.counts.interrupted===1 && !current.title && !sheet.open,'interrupted without completion card');
+    press('expand');
+    press('visit','日志 1');
+    const detail=sheet.layout(current,false,Date.now(),760);
+    assert(detail.timeline.at(-1).name==='本轮中断' && find('back'),'read-only progress timeline');
+    press('back');
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, Quit';
+    return 'PASS AgentBell macOS · screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, Quit';
   }
   try {
-    refresh();
+    if(currentPath) switchSource(false,[currentPath]);
+    else refresh();
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
       testing && !timing ? 0.1 : 3,target,'tick:',null,true);
     if (testing) return selfTest();
     if(demo) showIsland('todo');
-    if(!demo) onboarding(true);
+    if(!demo && !logs.length) onboarding(true);
     app.run;
   } finally {
     if (timer) timer.invalidate;

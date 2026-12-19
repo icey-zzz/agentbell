@@ -27,7 +27,8 @@ const AgentBell = (() => {
     antigravity:{name:'Antigravity',mark:'△',events:['SessionStart','PreInvocation','PostInvocation',
       'PreToolUse','PostToolUse','PostToolUseFailure','BackgroundWork','Stop','StopFailure','Interrupt']}
   };
-  const finished = ['Stop', 'Interrupt', 'SessionEnd', 'task_complete', 'turn_aborted'];
+  const interruptions = ['Interrupt','turn_aborted'];
+  const finished = ['Stop', 'SessionEnd', 'task_complete', ...interruptions];
   const maxAge = 120000;
   // A public display name must be provided explicitly, never inferred from cwd.
   const validLabel = label => typeof label === 'string' && /^[\p{L}\p{N}_. -]{1,32}$/u.test(label) && label.trim() === label;
@@ -76,12 +77,13 @@ const AgentBell = (() => {
 
   const day=86400000;
   const attention = ['wait','verify','failed'];
-  const priority=[...attention,'busy','done','unknown'];
+  const priority=[...attention,'busy','interrupted','done','unknown'];
   const compare=(a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state) ||
     (attention.includes(a.state)?a.ts-b.ts:b.ts-a.ts);
 
   function classify(events, now = Date.now()) {
-    let turn='', end=false, started=false, last, compacting=false, failure;
+    let turn='', end=false, started=false, last, compacting=false, failure, interrupted;
+    let progress;
     const children=new Set(), pending=[], history=[];
     const finishedTurns=new Set(), calls=new Map();
     function candidates(e,kind) {
@@ -136,16 +138,27 @@ const AgentBell = (() => {
         if(e.turn && finishedTurns.has(e.turn)) continue;
         if(turn && turn!==e.turn) finishedTurns.add(turn);
         turn=e.turn||'';
+        // A new turn must not inherit an aborted turn's child list or clock.
+        if(interrupted) children.clear();
+        interrupted=null;
+        progress=k==='task_started'?{start:e.ts}:undefined;
         started=true;
         end=compacting=false;
         pending.length=0;
         failure=null;
         calls.clear();
-      } else if(!child && k!=='SessionEnd') {
+      } else if(!child) {
         if(turn && e.turn && e.turn!==turn) continue;
         if(!turn && e.turn) turn=e.turn;
         if((k==='item_completed'||k==='token_count') && (!started||end)) continue;
         if(end && !finished.includes(k) && k!=='PreCompact' && k!=='PostCompact') continue;
+      }
+      // Preserve the first explicit terminal outcome across routine cleanup signals.
+      if(interruptions.includes(k) && !interrupted && failure?.kind!=='StopFailure') interrupted=e;
+      if(progress) {
+        if(k==='item_completed') progress.activity=e.ts;
+        if(k==='token_count' && !progress.activity) progress.usage=e.ts;
+        if(k==='task_complete' || k==='turn_aborted') progress.end=interrupted?.ts || progress.end || e.ts;
       }
       if(k==='SubagentStart') children.add(e.agent||'?');
       if(k==='SubagentStop') children.delete(e.agent||'?');
@@ -176,7 +189,8 @@ const AgentBell = (() => {
       last=e;
       history.push(e);
     }
-    const result=(state,reason,ts=last?.ts)=>({state,reason,ts,history:history.slice(-6)});
+    const result=(state,reason,ts=last?.ts)=>({state,reason,ts,history:history.slice(-6),
+      ...(progress ? {progress} : {})});
     if(!last) return result('unknown','缺少可识别的轮次事件');
     if(last.ts>now+30000 || pending.some(p=>p.ts>now+30000 || p.prompt>now+30000))
       return result('unknown','事件时间晚于本机时间，请检查时钟');
@@ -190,6 +204,9 @@ const AgentBell = (() => {
       return {...result(explicit.length?'wait':'verify',reason,Math.min(...active.map(p=>p.ts))),
         requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
     }
+    if(interrupted) return result('interrupted',children.size ?
+      '主任务已中断，仍有 '+children.size+' 个子任务未收到结束信号' :
+      '本轮已中断，请回到原会话检查进度后再决定是否继续',interrupted.ts);
     if(failure) return {...result('failed',labels[failure.kind]+'，请查看原窗口',failure.ts),
       requests:[JSON.stringify([turn,failure.kind,failure.ts,failure.call])]};
     if(end && !children.size && !compacting) return result('done','本轮已结束，结果请回原窗口查看');
@@ -208,6 +225,7 @@ const AgentBell = (() => {
     if (k === 'PermissionRequest') return 'verify';
     if (k === 'PermissionPrompt' || k === 'InputPrompt') return 'wait';
     if (k === 'PostToolUseFailure' || k === 'StopFailure') return 'failed';
+    if (interruptions.includes(k)) return 'interrupted';
     return finished.includes(k) || k === 'SubagentStop' ? 'done' : 'busy';
   }
   // Snapshot delivery. Dismissal and snooze belong to requests, not to a session's next turn.

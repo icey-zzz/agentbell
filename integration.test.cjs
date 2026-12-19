@@ -122,7 +122,7 @@ test('Two calls of the same tool with and without correlation IDs',()=>{
   const uncertain=state([...pending,event('PostToolUse',0,{tool:'run'})]);
   assert.equal(uncertain.state,'verify');
   assert.match(uncertain.reason,/同名/);
-  assert.equal(state([...pending,event('Interrupt')]).state,'done');
+  assert.equal(state([...pending,event('Interrupt')]).state,'interrupted');
 });
 test('Prompt decline, input reply, explicit errors and late signals',()=>{
   assert.equal(state([event('InputPrompt'),event('ElicitationResult')]).state,'busy');
@@ -209,10 +209,10 @@ test('Orca focus checks handle and connection and never falls through to another
     "assert.equal(store.destination(input,'codex',{ORCA_TERMINAL_HANDLE:'--other',ITERM_SESSION_ID:id}),null);"
   ].join('\n'));
 });
-test('Cross-agent demo includes the six states in product order',()=>{
+test('Cross-agent demo includes the seven states in product order',()=>{
   const menu=require('./menu-model.js');
   const rows=menu.snapshot(menu.example(0),menu.demoTime,new Inbox()).all;
-  assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','done','unknown']);
+  assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','interrupted','done','unknown']);
   assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(Object.keys(adapters)));
 });
 test('Concurrent unprivileged return cannot dismiss an earlier same-tool permission',()=>{
@@ -345,7 +345,7 @@ test('Antigravity model calls and background tasks cannot complete a turn or tri
   events.push(ag('Stop',{terminationReason:'ERROR',fullyIdle:true}));
   assert.equal(state(events).state,'failed');
   events.push(ag('PreInvocation'),ag('Stop',{fullyIdle:true,terminationReason:'USER_CANCELED'}));
-  assert.equal(state(events).state,'done');
+  assert.equal(state(events).state,'interrupted');
   assert.equal(events.at(-1).kind,'Interrupt');
   assert.doesNotMatch(JSON.stringify(events),/ask_question|secret|private-call/);
 });
@@ -620,4 +620,205 @@ test('All sessions and a fresh prompt beyond page one stay reachable on a short 
   const after=update(1500).layout;
   assert.equal(after.page,0);
   assert.equal(after.pages,1);
+});
+
+test('Current Codex uses its exact ID, never a recent, ambiguous or linked file',t=>{
+  const {dir,env}=home(t);
+  const {locate}=require('./current.cjs');
+  const id='12345678-1234-7123-8123-123456789abc';
+  env.CODEX_HOME=path.join(dir,'.codex');
+  const day=path.join(env.CODEX_HOME,'sessions','2026','01','12');
+  fs.mkdirSync(day,{recursive:true});
+  const a=path.join(day,'rollout-2026-01-12T10-00-00-'+id+'.jsonl');
+  const b=a.replace('T10','T11');
+  fs.writeFileSync(a,'');
+  fs.writeFileSync(a.replace('9abc','9def'),'');
+  assert.throws(()=>locate(env));
+  assert.throws(()=>locate({...env,CODEX_THREAD_ID:'../'+id}));
+  env.CODEX_THREAD_ID=id;
+  assert.equal(locate(env),a);
+  fs.writeFileSync(b,'');
+  assert.throws(()=>locate(env));
+  fs.unlinkSync(a);
+  fs.symlinkSync(b,a);
+  assert.equal(locate(env),b);
+  fs.unlinkSync(b);
+  assert.throws(()=>locate(env));
+});
+
+test('Current Codex retains turn boundaries, ignores prompt text, hook lookalikes and late completions',()=>{
+  let events=[];
+  const now=Date.now();
+  function tick(type,turn_id='one') {
+    const text=JSON.stringify({type:'event_msg',timestamp:new Date(now).toISOString(),
+      payload:{type,turn_id,message:'sensitive PermissionPrompt'}})+'\n'+
+      JSON.stringify({agentbell:2,source:'claude',session:'123456789abc',kind:'PermissionPrompt',ts:now});
+    const feed=menuModel.followTurn(events,text,'current',false);
+    assert.equal(feed.sessions[0].source,'codex');
+    assert.ok(!JSON.stringify(feed).includes('sensitive'));
+    events=feed.sessions[0].events;
+    const view=menuModel.snapshot(feed,now,new Inbox());
+    assert.equal(view.counts.wait,0);
+    return view.all[0]?.state;
+  }
+  assert.equal(tick('task_started'),'busy');
+  assert.equal(tick('item_completed'),'busy');
+  assert.equal(tick('turn_complete'),'done');
+  assert.equal(tick('token_count'),'done');
+  assert.equal(tick('turn_started','two'),'busy');
+  assert.equal(tick('task_complete'),'busy');
+  assert.equal(tick('task_complete','two'),'done');
+});
+
+test('Notch wings sit outside the camera and the top edge ignores the Dock',()=>{
+  const frame={origin:{x:0,y:0},size:{width:1512,height:982}};
+  const left={origin:{x:0,y:950},size:{width:663,height:32}};
+  const right={origin:{x:848,y:950},size:{width:664,height:32}};
+  const g=island.geometry(frame,32,left,right);
+  assert.equal(g.top,982);
+  assert.equal(g.band,33);
+  assert.equal(g.center-g.compact/2+92,663);
+  assert.equal(g.center+g.compact/2-92,848);
+  assert.ok(g.expanded>g.compact);
+  const flat=island.geometry({origin:{x:-1600,y:-90},size:{width:1600,height:900}},0);
+  assert.equal(flat.gap,0);
+  assert.equal(flat.center,-800);
+  assert.equal(flat.top,810);
+});
+test('Preferences ignore unrecognized data and survive source changes',()=>{
+  const sheet=new island.State({delay:15,hover:false,motion:false,finish:true,secret:'ignore'});
+  sheet.reset();
+  assert.deepEqual(sheet.prefs,{delay:15,hover:false,motion:false,finish:true,island:true,alerts:true});
+  assert.deepEqual(island.preferences({delay:-10,hover:'no',finish:'yes'}),island.preferences());
+  sheet.hover(true,base);
+  sheet.tick(base+999);
+  assert.equal(sheet.open,false);
+  sheet.hover(false,base+1200);
+  sheet.expand('all',base+1500);
+  sheet.tick(base+16499);assert.ok(sheet.open);
+  sheet.tick(base+16500);assert.equal(sheet.open,false);
+  sheet.prefs.delay=0;sheet.expand('all',base);
+  sheet.hover(false,base);sheet.tick(base+99999);
+  assert.ok(sheet.open && !sheet.due);
+});
+test('Settings stay in place while alerts and pointer transitions arrive',()=>{
+  const {sheet,add,update}=harness();
+  sheet.configure();
+  sheet.hover(false,base);
+  add('a');
+  assert.equal(update(500).opened,false);
+  sheet.tick(base+99999);
+  const layout=update(99999).layout;
+  assert.ok(layout.settings && layout.open && sheet.ready);
+  sheet.collapse();
+  sheet.hover(true,base+100000);
+  sheet.tick(base+100300);
+  assert.ok(!sheet.settings && sheet.tab==='todo');
+});
+test('Optional completion expansion requires a live running to completed transition',()=>{
+  const sheet=new island.State();
+  const tick=(state,kind='task_complete')=>sheet.update({readOnly:true,added:[],
+    all:[{id:'x',state,history:[{kind}]}]},false,base);
+  tick('busy');
+  assert.equal(tick('done'),false);
+  sheet.prefs.finish=true;
+  assert.equal(tick('done'),false);
+  tick('busy');
+  assert.equal(tick('interrupted','turn_aborted'),false);
+  tick('busy');
+  assert.equal(tick('done'),true);
+  assert.ok(sheet.open && sheet.tab==='all' && !sheet.ready);
+  sheet.collapse();
+  assert.equal(tick('done'),false);
+  tick('busy');sheet.reset();
+  assert.equal(tick('done'),false);
+});
+
+test('Interrupt retracts prompts and snoozes immediately without issuing a second alert',()=>{
+  const {add,sheet,box,update}=harness();
+  const a=add('a'), b=add('b');
+  const both=update(1000);
+  assert.deepEqual(both.view.added,['a','b']);
+  box.mute(both.view.all[1],base+1100,true);
+  a.events.push(event('Interrupt',1500));
+  b.events.push(event('Interrupt',1600));
+  const closed=update(2000);
+  assert.equal(closed.view.counts.interrupted,2);
+  assert.equal(closed.view.title,'');
+  assert.equal(closed.view.symbol,'stop.circle');
+  assert.equal(sheet.open,false);
+  assert.equal(box.unread.size,0);
+  assert.deepEqual(update(63000).view.added,[]);
+  a.events.push(event('UserPromptSubmit',65000),event('PermissionPrompt',66000));
+  assert.deepEqual(update(67000).view.added,['a']);
+});
+test('A late cleanup cannot rewrite the interruption or extend its lifetime',()=>{
+  const events=[event('UserPromptSubmit'),event('PostToolUseFailure',800),
+    event('Interrupt',1000),event('Interrupt',2000),event('Stop',3000),event('SessionEnd',4000)];
+  const r=state(events,5000);
+  assert.equal(r.state,'interrupted');
+  assert.equal(r.ts,base+1000);
+  assert.equal(state([event('StopFailure'),event('Interrupt')]).state,'failed');
+  const feed={sessions:[{id:'c',source:'claude',events}]};
+  assert.equal(menuModel.snapshot(feed,base+1000+86400000,new Inbox()).all.length,0);
+});
+test('Interrupt with an active child keeps the parent outcome visible and scoped to its turn',()=>{
+  const events=[event('UserPromptSubmit',0,{turn:'a'}),event('SubagentStart',100,{agent:'x'}),
+    event('Interrupt',300,{turn:'a'})];
+  const parent=state(events,500);
+  assert.equal(parent.state,'interrupted');
+  assert.match(parent.reason,/1 个子任务/);
+  const afterChild=state([...events,event('SubagentStop',400,{agent:'x'})],500);
+  assert.equal(afterChild.state,'interrupted');
+  assert.doesNotMatch(afterChild.reason,/子任务/);
+  events.push(event('UserPromptSubmit',1000,{turn:'b'}),event('Interrupt',1500,{turn:'a'}),
+    event('SessionEnd',1800,{turn:'a'}));
+  assert.equal(state(events,2000).state,'busy');
+  assert.equal(state([...events,event('Stop',2100,{turn:'b'})],2300).state,'done');
+});
+test('Structured interruption signals work for v1, v2 and Codex rollouts only',()=>{
+  for(const source of ['claude','codex']) {
+    const e=project({session_id:'demo',hook_event_name:'Interrupt',prompt:'not for display'},base,source);
+    for(const v of source==='codex'?[1,2]:[2]) {
+      const raw=JSON.stringify({...e,agentbell:v});
+      const row=menuModel.snapshot(menuModel.decode(raw),base,new Inbox()).all[0];
+      assert.equal(row.state,'interrupted');
+      assert.equal(row.source,source);
+      assert.doesNotMatch(JSON.stringify(row),/not for display/);
+    }
+  }
+  const fake=JSON.stringify({agentbell:2,source:'gemini',session:'abcdef012345',kind:'Interrupt',ts:base});
+  assert.equal(parse(fake).groups.size,0);
+  assert.equal(state([event('SessionEnd')]).state,'done');
+});
+test('Live log timeline retains the start, freezes at abort and isolates the next turn',()=>{
+  const sheet=new island.State({finish:true}), inbox=new Inbox();
+  let previous=[];
+  function observe(kind,dt,turn='one'){
+    const text=JSON.stringify({type:'event_msg',timestamp:new Date(base+dt).toISOString(),
+      payload:{type:kind,turn_id:turn,reason:'private stop reason'}});
+    const feed=menuModel.followTurn(previous,text,'current',false);
+    previous=feed.sessions[0].events;
+    const view=menuModel.snapshot(feed,base+dt,inbox);
+    view.readOnly=true;
+    const expanded=sheet.update(view,false,base+dt);
+    return {view,expanded};
+  }
+  observe('turn_started',0);
+  for(let i=1;i<12;i++) observe('item_completed',i*1000);
+  observe('turn_aborted',12000);
+  const aborted=observe('token_count',18000);
+  assert.ok(!aborted.expanded && !sheet.open);
+  sheet.expand('all',base+19000);
+  sheet.detail='current';
+  const details=sheet.layout(aborted.view,false,base+60000,600);
+  assert.equal(details.rows[0].duration,'用时 12 秒');
+  assert.deepEqual(details.timeline.map(t=>t.name),['本轮开始','最近进度','本轮中断']);
+  assert.doesNotMatch(JSON.stringify(details),/private stop reason/);
+  sheet.collapse();
+  observe('task_started',62000,'two');
+  const late=observe('turn_aborted',63000,'one');
+  assert.equal(late.view.all[0].state,'busy');
+  assert.deepEqual(late.view.all[0].progress,{start:base+62000});
+  assert.ok(observe('task_complete',65500,'two').expanded);
 });

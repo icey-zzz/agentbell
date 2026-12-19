@@ -4,10 +4,12 @@ function createIslandPanel(target) {
     $.NSMakeRect(0,0,140,28),$.NSWindowStyleMaskNonactivatingPanel,$.NSBackingStoreBuffered,false);
   panel.opaque=false;
   panel.backgroundColor=$.NSColor.clearColor;
-  panel.hasShadow=true;
+  panel.hasShadow=false;
   panel.hidesOnDeactivate=false;
   panel.becomesKeyOnlyIfNeeded=true;
-  panel.level=$.NSFloatingWindowLevel;
+  // Sit directly against the screen edge, including the two strips beside the camera.
+  panel.level=Number($.NSStatusWindowLevel)+1;
+  panel.movable=false;
   panel.collectionBehavior=$.NSWindowCollectionBehaviorCanJoinAllSpaces |
     $.NSWindowCollectionBehaviorFullScreenAuxiliary | $.NSWindowCollectionBehaviorIgnoresCycle;
   panel.excludedFromWindowsMenu=true;
@@ -17,18 +19,18 @@ function createIslandPanel(target) {
   panel.contentView.addTrackingArea(tracking);
   const color=hex=>$.NSColor.colorWithSRGBRedGreenBlueAlpha(
     (hex>>16)/255,((hex>>8)&255)/255,(hex&255)/255,1);
-  const white=0xf6f6f9,gray=0xaaabb7,amber=0xffc567,dark=0x111114,fill=0x29292f;
+  const white=0xf6f6f9,gray=0xaaabb7,amber=0xffc567,dark=0x000000,fill=0x262629;
   const tones={
     claude:[0x4a2a21,0xff9366],codex:[0x233553,0xb0cbff],
     gemini:[0x392859,0xcbaaff],antigravity:[0x164639,0x84e6c9]
   };
-  const status={wait:amber,verify:0xe4ab70,busy:0x6ae0b9,failed:0xd3a2ff,done:gray,unknown:gray};
+  const status={wait:amber,verify:0xe4ab70,busy:0x6ae0b9,failed:0xd3a2ff,interrupted:0x74d5f1,done:gray,unknown:gray};
   const buttons=new Map();
   // Use the 64-bit AppKit alignment values consistently across JXA versions.
   const center=1,right=2;
-  let generation=0,stamp='',canvas,height;
+  let generation=0,stamp='',canvas,height,offset=0;
   // Coordinates within the panel are expressed from the top left.
-  function rect(x,y,w,h) { return $.NSMakeRect(x,height-y-h,w,h); }
+  function rect(x,y,w,h) { return $.NSMakeRect(x,height-offset-y-h,w,h); }
   function box(x,y,w,h,r,bg) {
     const b=$.NSBox.alloc.initWithFrame(rect(x,y,w,h));
     b.boxType=$.NSBoxCustom;
@@ -37,6 +39,14 @@ function createIslandPanel(target) {
     b.cornerRadius=r;
     b.borderWidth=0;
     canvas.addSubview(b);
+    return b;
+  }
+  function glyph(symbol,x,y,w,h,tint,description='') {
+    const img=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(symbol,description);
+    const icon=$.NSImageView.imageViewWithImage(img);
+    icon.frame=rect(x,y,w,h);
+    icon.contentTintColor=color(tint);
+    canvas.addSubview(icon);
   }
   function label(text,x,y,w,size,fg=white,weight=0,align=0) {
     const t=$.NSTextField.labelWithString(text);
@@ -48,7 +58,7 @@ function createIslandPanel(target) {
     canvas.addSubview(t);
     return t;
   }
-  function button(action,text,x,y,w,h,row,bg=fill,fg=white,size=13) {
+  function button(action,text,x,y,w,h,row,bg=fill,fg=white,size=13,description=text) {
     if(bg!==null) box(x,y,w,h,Math.min(11,h/2),bg);
     const b=$.NSButton.buttonWithTitleTargetAction(text,target,'islandAction:');
     b.frame=rect(x,y,w,h);
@@ -60,7 +70,8 @@ function createIslandPanel(target) {
     b.font=$.NSFont.systemFontOfSizeWeight(size,0.23);
     b.contentTintColor=color(fg);
     b.tag=++generation;
-    b.accessibilityLabel=(row?row.name+' · ':'')+(action==='collapse'?'收起':text);
+    b.accessibilityLabel=(row?row.name+' · ':'')+(action==='collapse'?'收起':description);
+    if(description && !text) b.toolTip=description;
     buttons.set(generation,{action,row,button:b});
     canvas.addSubview(b);
   }
@@ -79,13 +90,23 @@ function createIslandPanel(target) {
     const providerLabel=label(provider.name+'  ·',76,sub,110,12,gray);
     const offset=Math.ceil(providerLabel.fittingSize.width)+3;
     label(state,76+offset,sub,122,12,r.muted?gray:status[r.state],0.15);
-    label(r.age,slim?274:338,top+(slim?8:1),slim?90:132,12,gray,0,right);
-    const visit=v.demo?'模拟定位':r.route?'回到会话  ↗':'手动定位';
+    const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
+    label(ageText,slim?274:330,top+(slim?8:1),slim?92:140,12,gray,0,right);
+    const visit=v.readOnly?'查看进度':v.demo?'模拟定位':r.route?'回到会话  ↗':'手动定位';
     if(slim) {
       button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
     } else if(v.detail) {
-      label(v.demo?'已模拟定位 · '+r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
-      button('back','返回列表',20,y+87,108,26,r,fill,white,12);
+      label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
+      if(v.timeline.length) {
+        line(y+92);
+        v.timeline.forEach((entry,i)=>{
+          const top=y+99+i*24, latest=i===v.timeline.length-1;
+          box(24,top+7,6,6,3,latest?status[r.state]:0x70707b);
+          label(entry.name,40,top,210,12,latest?white:gray);
+          label(entry.time,312,top,158,12,gray,0,right);
+        });
+      }
+      button('back','返回列表',20,y+v.stride-29,108,26,r,fill,white,12);
       if(v.demo && r.state==='wait') button('finish','模拟已处理',336,y+87,136,26,r,white,dark,12);
     } else {
       button('visit',visit,20,y+72,178,34,r,white,dark);
@@ -93,60 +114,160 @@ function createIslandPanel(target) {
       button('dismiss','本次忽略',382,y+72,90,34,r,null,gray);
     }
   }
-  function display(state,view,demo,now) {
+  function toggle(action,title,on,y) {
+    const x=432;
+    box(x,y+11,36,21,10.5,on?0x34c759:0x47474c);
+    box(x+(on?17:2),y+13,17,17,8.5,0xffffff);
+    button(action,'',18,y,454,42,null,null,white,13,title+(on?'，已开启':'，已关闭'));
+  }
+  function options(labels,actions,index,y,w) {
+    const left=468-w*labels.length;
+    box(left-3,y+6,w*labels.length+6,31,9,fill);
+    labels.forEach((text,i)=>{
+      if(i===index) box(left+i*w,y+9,w,25,7,0x525257);
+      button(actions[i],text,left+i*w,y+8,w,27,null,null,i===index?white:gray,12);
+    });
+  }
+  function setting(symbol,text,y) {
+    glyph(symbol,22,y+11,21,21,gray);
+    label(text,53,y+11,172,14,white,0.16);
+  }
+  function drawSettings(v,p,controls,reduced) {
+    label('灵动岛设置',20,10,200,16,white,0.35);
+    label(v.demo?'仅本次演示':'自动保存到本机',300,13,170,12,gray,0,right);
+    line(43);
+    setting('cursorarrow','悬停展开',48);
+    toggle('hover','悬停展开',p.hover,48);
+    setting('sparkles','收放动画',91);
+    if(reduced) label('系统已开启减少动态效果',238,103,232,12,gray,0,right);
+    else toggle('motion','收放动画',p.motion,91);
+    setting('timer','无人操作时收起',134);
+    options(['3 秒','7 秒','15 秒','手动'],BellIsland.delays.map(d=>'delay-'+d),
+      BellIsland.delays.indexOf(p.delay),134,52);
+    if(v.readOnly) {
+      setting('checkmark.circle','正常结束时展开',177);
+      toggle('finishAlert','正常结束时展开',p.finish,177);
+    } else if(!v.demo) {
+      setting('bell','桌面提醒',177);
+      options(['灵动岛','系统通知','关闭'],['send-island','send-system','send-off'],
+        !controls.alerts?2:controls.islandMode?0:1,177,68);
+    } else {
+      setting('bell','桌面提醒',177);
+      label('演示模式不发送通知',250,189,220,12,gray,0,right);
+    }
+    line(225);
+    const source=v.demo?'模拟会话':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
+    label(source,20,244,286,13,gray);
+    if(!v.demo) button('setup','接入与诊断  ›',352,237,118,32,null,fill,white,13);
+  }
+  const compactStates={wait:'待处理',verify:'待核实',busy:'执行中',failed:'异常',interrupted:'已中断',unknown:'未知',done:'已结束'};
+  function topBar(v,view,demo,w,band) {
+    const mid=Math.floor(band/2), active=view.all[0];
+    const isSingle=view.all.length===1;
+    const brand=demo?'演示':v.readOnly?'Codex':'AgentBell';
+    const text=v.count?v.count+' 待办':isSingle?
+      compactStates[active.state]:
+      view.all.length?view.all.length+' 会话':'空闲';
+    const tint=v.count?amber:status[active?.state]||gray;
+    glyph('bell.fill',v.open?20:10,mid-9,18,18,amber,'AgentBell');
+    label(v.open?'AgentBell':brand,v.open?44:30,mid-9,v.open?82:62,v.open?13:12,white,0.3);
+    if(!v.open) {
+      box(w-87,mid-3,7,7,3.5,tint);
+      label(text,w-77,mid-9,50,12,tint,0.2);
+      button('expand','',0,0,w-34,band,null,null,white,13,brand+' · '+text+'，展开');
+      glyph('gearshape',w-30,mid-9,18,18,gray);
+      button('settings','',w-34,0,34,band,null,null,white,13,'设置');
+    } else {
+      const back=v.settings;
+      glyph(back?'chevron.left':'gearshape',w-108,mid-9,18,18,gray);
+      label(back?'返回':'设置',w-87,mid-9,36,12,gray,0.15);
+      button(back?'return':'settings','',w-115,0,68,band,null,null,white,13,back?'返回':'设置');
+      button('collapse','⌃',w-45,mid-12,30,24,null,null,gray,14);
+    }
+  }
+  function display(state,view,demo,now,controls={}) {
     const screen=$.NSScreen.screens.objectAtIndex(0);
-    const frame=screen.visibleFrame;
-    const v=state.layout(view,demo,now,frame.size.height-16);
-    const width=v.open?492:demo?162:138;
-    height=v.open?v.height:28;
-    const x=Math.round(frame.origin.x+(frame.size.width-width)/2);
-    const top=Math.floor(frame.origin.y+frame.size.height)-4;
-    const key=JSON.stringify([x,top,v.open?view.step:0,v.open?v:[v.count,demo]]);
+    const g=BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
+      screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea);
+    const v=state.layout(view,demo,now,screen.visibleFrame.size.height-16);
+    v.readOnly=view.readOnly;
+    const width=v.open?g.expanded:g.compact;
+    height=g.band+(v.open?v.height:0);
+    const x=Math.round(g.center-width/2);
+    const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+    const key=JSON.stringify([g,v,demo,view.all.length,view.all[0]?.state,
+      v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
     const old=canvas;
-    panel.setFrameDisplay($.NSMakeRect(x,top-height,width,height),false);
-    canvas=$.NSView.alloc.initWithFrame(panel.contentView.bounds);
+    const frame=$.NSMakeRect(x,g.top-height,width,height);
+    const start=panel.frame;
+    const animate=stamp && state.prefs.motion && !reduced && !controls.testing &&
+      Math.round(start.origin.y+start.size.height)===g.top &&
+      (start.size.height!==height || start.size.width!==width);
+    if(!animate) panel.setFrameDisplay(frame,false);
+    panel.hasShadow=!!v.open;
+    // Stretch the black backing during native window animation. The top stays square.
+    offset=0;
+    const content=panel.contentView;
+    if(!old) {
+      canvas=content;
+      const black=box(0,0,width,height,12,dark);
+      black.autoresizingMask=$.NSViewWidthSizable|$.NSViewHeightSizable;
+      const cap=box(0,0,width,13,0,dark);
+      cap.autoresizingMask=$.NSViewWidthSizable|$.NSViewMinYMargin;
+    }
+    const dx=animate?(start.size.width-width)/2:0;
+    const dy=animate?start.size.height-height:0;
+    canvas=$.NSView.alloc.initWithFrame($.NSMakeRect(dx,dy,width,height));
     buttons.clear();
-    box(0,0,width,height,v.open?24:14,dark);
-    if(!v.open) {
-      const text=v.count?'●   '+v.count+' 个待处理':'AgentBell  ﹀';
-      button('expand',(demo?'演示  ·  ':'')+text,0,0,width,height,null,null,v.count?amber:gray,12);
-    } else {
-      const icon=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription('bell.fill','AgentBell');
-      const bell=$.NSImageView.imageViewWithImage(icon);
-      bell.frame=rect(21,16,20,20);
-      bell.contentTintColor=color(amber);
-      canvas.addSubview(bell);
-      button('todo','待处理  '+v.count,48,10,88,33,null,null,v.all?gray:white,14);
-      button('all','全部会话  '+v.total,145,10,112,33,null,null,v.all?white:gray,14);
-      if(v.demo) label('演示',373,17,46,12,amber,0.25,right);
-      button('collapse','⌃',438,12,34,28,null,fill,gray,16);
-      line(52);
-      box(v.all?153:57,51,v.all?96:70,2,1,white);
-      if(!v.rows.length) {
-        label(v.all?'等待接入':'暂时没有需要回应的会话',20,73,452,15,white,0.25,center);
-        if(v.all) button('setup','接入与诊断',174,103,144,28);
-        else button('all','查看全部会话',174,103,144,28);
-      }
-      v.rows.forEach((row,i)=>{
-        if(i) line(54+i*v.stride);
-        drawRow(row,54+i*v.stride,v);
-      });
-      if(v.footer) {
-        line(height-41);
-        if(v.demo) button('advance',BellMenu.demoButtons[view.step]+'  ›',10,height-35,140,28,null,null,amber,12);
-        if(v.pages>1) {
-          if(v.page) button('prev','上一页',262,height-35,72,27,null,fill,white,12);
-          label((v.page+1)+' / '+v.pages,336,height-30,60,12,gray,0,center);
-          if(v.page+1<v.pages) button('next','下一页',398,height-35,72,27,null,fill,white,12);
-        }
-      }
+    topBar(v,view,demo,width,g.band);
+    offset=g.band;
+    if(v.open) {
+      if(v.settings) drawSettings(v,state.prefs,controls,reduced);
+      else drawContent(v,view);
     }
     if(old) old.removeFromSuperview;
-    panel.contentView.addSubview(canvas);
+    content.addSubview(canvas);
     if(!panel.visible) panel.orderFrontRegardless;
+    if(animate) {
+      canvas.alphaValue=0;
+      $.NSAnimationContext.beginGrouping;
+      try {
+        $.NSAnimationContext.currentContext.duration=v.open?0.20:0.15;
+        panel.animator.setFrameDisplay(frame,true);
+        canvas.animator.setFrameOrigin($.NSMakePoint(0,0));
+        canvas.animator.alphaValue=1;
+      } finally { $.NSAnimationContext.endGrouping; }
+    }
     panel.invalidateShadow;
     stamp=key;
+  }
+  function drawContent(v,view) {
+    button('todo','待处理  '+v.count,14,7,90,34,null,null,v.all?gray:white,14);
+    button('all','全部会话  '+v.total,108,7,112,34,null,null,v.all?white:gray,14);
+    if(v.readOnly) label('只读进度',340,14,130,12,gray,0.25,right);
+    if(v.demo) label('演示模式',340,14,130,12,amber,0.25,right);
+    line(49);
+    box(v.all?116:23,48,v.all?96:72,2,1,white);
+    if(!v.rows.length) {
+      label(v.all?(v.readOnly?'等待会话进度':'等待接入'):'暂时没有需要回应的会话',20,73,452,15,white,0.25,center);
+      if(v.all && v.readOnly) label('近 24 小时未读到有效的轮次信号',20,105,452,12,gray,0,center);
+      else if(v.all) button('setup','接入与诊断',174,103,144,28);
+      else button('all','查看全部会话',174,103,144,28);
+    }
+    v.rows.forEach((row,i)=>{
+      if(i) line(54+i*v.stride);
+      drawRow(row,54+i*v.stride,v);
+    });
+    if(v.footer) {
+      line(v.height-41);
+      if(v.demo) button('advance',BellMenu.demoButtons[view.step]+'  ›',10,v.height-35,140,28,null,null,amber,12);
+      if(v.pages>1) {
+        if(v.page) button('prev','上一页',262,v.height-35,72,27,null,fill,white,12);
+        label((v.page+1)+' / '+v.pages,336,v.height-30,60,12,gray,0,center);
+        if(v.page+1<v.pages) button('next','下一页',398,v.height-35,72,27,null,fill,white,12);
+      }
+    }
   }
   function hide() {
     panel.orderOut(null);

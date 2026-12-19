@@ -1,9 +1,9 @@
 'use strict';
 // Shared by the macOS script host and Node's test runner.
 const BellMenu = ((engine, examples) => {
-  const names = {wait:'等待处理',verify:'待核实',failed:'执行异常',busy:'执行中',done:'本轮结束',unknown:'状态未知'};
+  const names = {wait:'等待处理',verify:'待核实',failed:'执行异常',busy:'执行中',interrupted:'已中断',done:'本轮结束',unknown:'状态未知'};
   const order = engine.priority;
-  const symbols = {wait:'bell.badge.fill',verify:'clock.badge.questionmark',failed:'exclamationmark.triangle',busy:'play.circle',done:'checkmark.circle',unknown:'questionmark.circle'};
+  const symbols = {wait:'bell.badge.fill',verify:'clock.badge.questionmark',failed:'exclamationmark.triangle',busy:'play.circle',interrupted:'stop.circle',done:'checkmark.circle',unknown:'questionmark.circle'};
   const day = 24 * 60 * 60 * 1000;
   const maxRows = 12;
 
@@ -21,7 +21,7 @@ const BellMenu = ((engine, examples) => {
     const sessions = [];
     for (const [id,events] of groups) {
       if (logName) {
-        if (id === 'rollout') sessions.push({id:logName, name:logName, events});
+        if (id === 'rollout') sessions.push({id:logName, source:'codex', name:logName, events});
         continue;
       }
       if (id === 'rollout') continue;
@@ -33,6 +33,19 @@ const BellMenu = ((engine, examples) => {
     if (skipped || partial) notes.push('已跳过不完整记录');
     if (!sessions.length) notes.push(logName?'未识别到轮次事件':'没有识别到 Hook 信号');
     return {sessions, note:notes.join(' · ')};
+  }
+
+  // Keep the turn boundary even when large tool outputs push it out of the tail.
+  // Only normalized progress metadata survives each refresh.
+  function followTurn(previous, text, name, truncated) {
+    const feed=decode(text,false,name);
+    const events=previous.concat(feed.sessions[0]?.events || []);
+    let start=events.length-1;
+    while(start>=0 && events[start].kind!=='task_started') start--;
+    const turn=events.slice(Math.max(0,start));
+    if(!turn.length) return {sessions:[],note:feed.note};
+    const note=truncated && start<0 ? '可能缺少本轮开始信号' : '';
+    return {sessions:[{id:name,source:'codex',name,events:turn}],note};
   }
 
   function combineLogs(feeds) {
@@ -63,7 +76,7 @@ const BellMenu = ((engine, examples) => {
       rows.push({id,name,source,...x});
     }
     rows.sort(engine.compare);
-    const counts={wait:0,verify:0,failed:0,busy:0,done:0,unknown:0};
+    const counts=Object.fromEntries(order.map(state=>[state,0]));
     for (const row of rows) counts[row.state]++;
     const added=inbox.update(rows,reminderTime);
     for(const r of rows) {
@@ -77,7 +90,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,combineLogs,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,combineLogs,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;

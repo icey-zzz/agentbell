@@ -43,12 +43,15 @@ dialog{border:0;padding:0;width:min(500px,92vw);border-radius:19px;color:var(--f
 
 .wait{--accent:#ba2c45;--wash:#ffecf0;--dot:#ed4663}
 .verify{--accent:#995300;--wash:#fff3d9;--dot:#ed9410}
+.interrupted{--accent:#086681;--wash:#e3f6fb;--dot:#1997b5}
 .failed{--accent:#7739aa;--wash:#f5ebff;--dot:#a361da}
 .busy{--accent:#007356;--wash:#ddf8ec;--dot:#14ac76}
 .done{--accent:#55657f;--wash:#edf2f9;--dot:#96a5b9}
 .remind{display:flex;gap:8px;margin-bottom:10px}
-@media(min-width:981px){.cards{grid-template-columns:repeat(6,1fr);gap:10px}.card{padding:16px 11px;gap:8px}.icon{width:31px;height:31px;border-radius:10px}.icon svg{width:19px}.card b{font-size:24px}}
-@media(min-width:651px) and (max-width:980px){.cards{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:981px){.cards{grid-template-columns:repeat(7,minmax(0,1fr));gap:9px}.card{padding:15px 10px;gap:6px;font-size:13px;white-space:nowrap}.icon{width:31px;height:31px;border-radius:10px}.icon svg{width:19px}.card b{font-size:24px}}
+@media(min-width:981px) and (max-width:1090px){.card{padding:14px 7px;gap:4px}.card .icon{width:25px;height:25px}.card b{font-size:21px}}
+@media(min-width:651px) and (max-width:980px){.cards{grid-template-columns:repeat(4,1fr);gap:9px}.card{padding:12px 10px;gap:6px;font-size:13px}.card .icon{width:28px;height:28px}.card b{font-size:22px}}
+@media(max-width:650px){.card.unknown{grid-column:span 2}}
 
 .provider{display:grid;place-items:center;width:43px;height:43px;border-radius:13px;flex-shrink:0;font-size:24px;font-weight:600}
 .provider.claude{color:#bd542c;background:#fff0e9;font-size:28px}
