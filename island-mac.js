@@ -85,9 +85,11 @@ function createIslandPanel(target) {
     box(20,top,size,size,12,bg);
     label(provider.mark,20,top+(slim?4:6),size,slim?21:23,fg,0.2,center);
     const state=r.muted || (r.state==='wait'?(r.input?'等待你回应':'等待工具授权'):BellMenu.names[r.state]);
-    label(r.name,76,top-1,slim?194:265,slim?14:16,white,0.32);
+    const title=label(r.name,76,top-1,slim?194:246,slim?14:16,white,0.32);
+    if(r.short) title.toolTip=r.name;
     const sub=top+(slim?19:23);
-    const providerLabel=label(provider.name+'  ·',76,sub,110,12,gray);
+    const source=r.short ? provider.name+' · '+r.short : provider.name;
+    const providerLabel=label(source+'  ·',76,sub,148,12,gray);
     const offset=Math.ceil(providerLabel.fittingSize.width)+3;
     label(state,76+offset,sub,122,12,r.muted?gray:status[r.state],0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
@@ -147,6 +149,8 @@ function createIslandPanel(target) {
     if(v.readOnly) {
       setting('checkmark.circle','正常结束时展开',177);
       toggle('finishAlert','正常结束时展开',p.finish,177);
+      setting('textformat','显示会话标题',220);
+      toggle('titles','显示会话标题',p.titles,220);
     } else if(!v.demo) {
       setting('bell','桌面提醒',177);
       options(['灵动岛','系统通知','关闭'],['send-island','send-system','send-off'],
@@ -155,16 +159,17 @@ function createIslandPanel(target) {
       setting('bell','桌面提醒',177);
       label('演示模式不发送通知',250,189,220,12,gray,0,right);
     }
-    line(225);
+    const footer=v.readOnly?268:225;
+    line(footer);
     const source=v.demo?'模拟会话':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
-    label(source,20,244,286,13,gray);
-    if(!v.demo) button('setup','接入与诊断  ›',352,237,118,32,null,fill,white,13);
+    label(source,20,footer+19,286,13,gray);
+    if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
   const compactStates={wait:'待处理',verify:'待核实',busy:'执行中',failed:'异常',interrupted:'已中断',unknown:'未知',done:'已结束'};
   function topBar(v,view,demo,w,band) {
     const mid=Math.floor(band/2), active=view.all[0];
     const isSingle=view.all.length===1;
-    const brand=demo?'演示':v.readOnly?'Codex':'AgentBell';
+    const brand=demo?'演示':v.readOnly?(isSingle && active.short ? active.name : 'Codex'):'AgentBell';
     const text=v.count?v.count+' 待办':isSingle?
       compactStates[active.state]:
       view.all.length?view.all.length+' 会话':'空闲';
@@ -195,7 +200,7 @@ function createIslandPanel(target) {
     height=g.band+(v.open?v.height:0);
     const x=Math.round(g.center-width/2);
     const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
-    const key=JSON.stringify([g,v,demo,view.all.length,view.all[0]?.state,
+    const key=JSON.stringify([g,v,demo,view.all.length,view.all[0]?.state,view.all[0]?.name,view.all[0]?.short,
       v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
     const old=canvas;

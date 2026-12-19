@@ -1,7 +1,7 @@
 // JavaScript for Automation entrypoint. AgentBell.command prepends the shared modules.
 ObjC.import('Cocoa');
 
-function createReader(path, logName = '', follow = false) {
+function createReader(path, logName = '', follow = false, decodeIndex = null) {
   const fm = $.NSFileManager.defaultManager;
   const limit = (follow ? 16 : 2) * 1024 * 1024;
   let key, feed, inode, cursor = 0;
@@ -9,6 +9,7 @@ function createReader(path, logName = '', follow = false) {
   function read() {
     if (!fm.fileExistsAtPath(path)) {
       key = feed = null;
+      if(decodeIndex) return new Map();
       return {sessions:[],note:logName?'文件已移走':'等待接入 · 尚未发现 signals.jsonl'};
     }
     const attrs = fm.attributesOfItemAtPathError(path,null);
@@ -47,7 +48,8 @@ function createReader(path, logName = '', follow = false) {
     }
     const text = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,$.NSUTF8StringEncoding));
     if (typeof text !== 'string') throw Error('Invalid UTF-8');
-    if(follow) {
+    if(decodeIndex) feed=decodeIndex(text);
+    else if(follow) {
       const previous=append ? feed.sessions[0]?.events || [] : [];
       feed=BellMenu.followTurn(previous,text,logName,!append && size>limit);
       inode=identity;
@@ -72,6 +74,11 @@ function run(argv) {
     ObjC.unwrap($.NSUUID.UUID.UUIDString) + '.jsonl' : '';
   const file = testing ? scratch : ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/signals.jsonl';
   const read = createReader(file);
+  const codexHome=testing ? scratch+'-home' :
+    ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CODEX_HOME')) ||
+    ObjC.unwrap($.NSHomeDirectory())+'/.codex';
+  const logIds=new Map(), logAliases=new Map();
+  let readTitles;
   let inbox = new AgentBell.Inbox(), demo = argv[1] === '--demo', step = 0;
   let alerts = !testing && !demo, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
   let target, logs = [], following=false, testQuit = false, didQuit = false;
@@ -189,7 +196,7 @@ function run(argv) {
   }
   function applySetting(action) {
     const p=sheet.prefs;
-    if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length)) {
+    if(action==='hover' || action==='motion' || ((action==='finishAlert' || action==='titles') && logs.length)) {
       const key=action==='finishAlert'?'finish':action;
       p[key]=!p[key];
     } else if(action.startsWith('delay-') && BellIsland.delays.includes(Number(action.slice(6)))) {
@@ -315,23 +322,24 @@ function run(argv) {
     const alert=$.NSAlert.alloc.init;
     alert.messageText='设置会话别名';
     alert.informativeText='只在本次启动中显示。留空恢复默认名称。';
+    const names=logs.length ? logAliases : aliases;
     const field=$.NSTextField.alloc.initWithFrame($.NSMakeRect(0,0,270,26));
-    field.stringValue=aliases.get(key)||'';
+    field.stringValue=names.get(key)||'';
     alert.accessoryView=field;
     alert.addButtonWithTitle('取消');alert.addButtonWithTitle('保存');
     app.activateIgnoringOtherApps(true);
     if(Number(alert.runModal)!==1001) return;
     const name=ObjC.unwrap(field.stringValue).trim();
     if(name && !AgentBell.validLabel(name)) {dialog('别名格式不支持','使用 1–32 个字母、汉字、数字、空格、点、横线或下划线。');return;}
-    if(name) aliases.set(key,name); else aliases.delete(key);
+    if(name) names.set(key,name); else names.delete(key);
     refresh();
   }
   function draw(view,now) {
     const prefix = demo ? '演示 ' : '';
     const mode = demo ? '演示模式' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const title = (prefix+view.title).trim();
-    const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,
-      view.all.map(r=>[r.id,r.name,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
+    const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,sheet.prefs.titles,
+      view.all.map(r=>[r.id,r.name,r.short,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
     const desc = mode+' · '+view.summary;
@@ -349,7 +357,7 @@ function run(argv) {
       const provider=AgentBell.providers[r.source||'codex'];
       const agent=provider.mark+' '+provider.name;
       const elapsed=BellMenu.age(r.ts,now);
-      const label=[BellMenu.names[r.state],agent,r.name,elapsed].join('   ');
+      const label=[BellMenu.names[r.state],agent,r.short?r.name+' · '+r.short:r.name,elapsed].join('   ');
       const row=entry(parent,label,null,BellMenu.symbols[r.state]);
       const sub = menu();
       entry(sub,r.reason);
@@ -357,8 +365,9 @@ function run(argv) {
         const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca'}[r.route];
         if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(r.id);
         else entry(sub,'无法定位 · 请按来源和编号手动查找');
-        entry(sub,'设置会话别名…','rename:','pencil').representedObject=$(r.id);
       }
+      if(!demo && (!logs.length || sheet.prefs.titles))
+        entry(sub,'设置会话别名…','rename:','pencil').representedObject=$(r.id);
       if(!demo && !logs.length && r.requests) {
         if(r.muted) entry(sub,r.muted);
         for(const [label,action] of [['1 分钟后提醒','snooze:'],['本次忽略','dismiss:']]) {
@@ -442,6 +451,15 @@ function run(argv) {
     current = BellMenu.snapshot(feed,now,inbox,Date.now());
     current.step=step;
     current.readOnly=!!logs.length;
+    if(current.readOnly && sheet.prefs.titles) {
+      if(logIds.size && !readTitles) {
+        const ids=new Set(logIds.values());
+        readTitles=createReader(codexHome+'/session_index.jsonl','',false,text=>BellMenu.threadTitles(text,ids));
+      }
+      let titles=new Map();
+      try { if(readTitles) titles=readTitles(); } catch { /* Optional metadata. Keep progress available. */ }
+      BellMenu.nameLogs(current.all,logIds,titles,logAliases);
+    } else readTitles=null;
     if(!demo && !testing && !logs.length && node) {
       if(feed!==routesFor || now-lastSweep>=60000) {
         try {routes=helper(['targets']);}
@@ -472,12 +490,18 @@ function run(argv) {
     demoResolved.clear();
     demo = useDemo;
     following=!!currentPath && paths.length===1 && paths[0]===currentPath;
+    readTitles=null;
+    logIds.clear();
+    logAliases.clear();
     logs = paths.map((file,i)=>{
       const filename = file.split('/').pop();
       const suffix = filename.match(/^rollout-.*([0-9a-f]{8})\.jsonl$/i);
       const follow=file===currentPath;
       const name=follow?'当前会话':'日志 '+(i+1);
-      return createReader(file,name+(suffix?' · '+suffix[1]:''),follow);
+      const key=name+(suffix?' · '+suffix[1]:'');
+      const id=BellMenu.logThread(file,codexHome);
+      if(id) logIds.set(key,id);
+      return createReader(file,key,follow);
     });
     step = 0;
     alerts = !testing && !demo && !logs.length && sheet.prefs.alerts;
@@ -742,6 +766,14 @@ function run(argv) {
     press('collapse');
     press('settings');
     assert(sheet.settings && find('finishAlert') && !find('send-system'),'compact gear and read-only settings');
+    logAliases.set('日志 1','示例任务');
+    refresh();
+    assert(current.rows[0].name==='示例任务' && find('titles'),'log alias and title preference');
+    press('titles');
+    assert(!sheet.prefs.titles && !readTitles && current.rows[0].name==='日志 1','hide titles');
+    press('titles');
+    assert(current.rows[0].name==='示例任务','restore visible alias');
+    logAliases.clear();
     press('finishAlert');
     press('return');
     assert(sheet.prefs.finish && sheet.tab==='all' && atTop(),'return to live session');
@@ -775,7 +807,7 @@ function run(argv) {
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, Quit';
+    return 'PASS AgentBell macOS · screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
   }
   try {
     if(currentPath) switchSource(false,[currentPath]);

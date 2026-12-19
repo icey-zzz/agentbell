@@ -48,6 +48,42 @@ const BellMenu = ((engine, examples) => {
     return {sessions:[{id:name,source:'codex',name,events:turn}],note};
   }
 
+  // Only look up metadata for a rollout in this Codex home's dated sessions tree.
+  // Neither the displayed suffix nor the list position is a thread identifier.
+  function logThread(file,home) {
+    const filename=file.split('/').pop();
+    const match=/^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i.exec(filename);
+    if(!match || !home) return '';
+    const expected=home.replace(/\/+$/,'')+'/sessions/'+match.slice(1,4).join('/')+'/'+filename;
+    return file===expected ? match[4] : '';
+  }
+
+  function threadTitles(text,ids) {
+    const result=new Map();
+    for(const line of text.split('\n')) {
+      let row;
+      try { row=JSON.parse(line); } catch { continue; }
+      if(!row || !ids.has(row.id) || typeof row.thread_name!=='string') continue;
+      // The index appends renames. A later empty name clears the earlier label.
+      const title=row.thread_name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
+        .replace(/\s+/g,' ').trim();
+      if(title) result.set(row.id,Array.from(title).slice(0,64).join(''));
+      else result.delete(row.id);
+    }
+    return result;
+  }
+
+  // Decorate only a fresh snapshot. The reader, inbox and click tokens keep their original IDs.
+  function nameLogs(rows,logIds,titles,aliases) {
+    for(const row of rows) {
+      const id=logIds.get(row.id);
+      const name=aliases.get(row.id) || (id && titles.get(id));
+      if(!name) continue;
+      row.name=name;
+      row.short=id ? id.slice(-8) : row.id;
+    }
+  }
+
   function combineLogs(feeds) {
     const sessions = feeds.flatMap(f=>f.sessions);
     const warnings = feeds.filter(f=>f.note).length;
@@ -90,7 +126,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,followTurn,combineLogs,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,logThread,threadTitles,nameLogs,combineLogs,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;

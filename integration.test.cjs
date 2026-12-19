@@ -646,6 +646,54 @@ test('Current Codex uses its exact ID, never a recent, ambiguous or linked file'
   assert.throws(()=>locate(env));
 });
 
+test('Only dated Codex home rollouts can match titles, always by full ID',()=>{
+  const id='12345678-1234-7123-8123-123456789abc';
+  const home='/example/.codex';
+  const log=home+'/sessions/2026/01/12/rollout-2026-01-12T10-00-00-'+id+'.jsonl';
+  assert.equal(menuModel.logThread(log,home+'/'),id);
+  for(const other of [log.replace('/12/','/13/'),log.replace(id,id.slice(-8)),log.replace(home,'/other'),log+'.bak'])
+    assert.equal(menuModel.logThread(other,home),'');
+  const lines=[{id,thread_name:'first'},{id,thread_name:' second\n\u202e 🔔  title '},
+    {id:'abcd'+id.slice(4),thread_name:'wrong session'},{id,message:'ignore me'},null];
+  const input=lines.map(x=>JSON.stringify(x)).join('\n')+'\n{"id":"partial';
+  const ids=new Set([id]);
+  assert.deepEqual([...menuModel.threadTitles(input,ids)],[[id,'second 🔔 title']]);
+  assert.equal(menuModel.threadTitles(input+'\n'+JSON.stringify({id,thread_name:'  '}),ids).size,0);
+  const long=JSON.stringify({id,thread_name:'🔔'.repeat(100)});
+  assert.equal(menuModel.threadTitles(long,ids).get(id),'🔔'.repeat(64));
+});
+
+test('Log labels separate same-name sessions without changing identity, history or alerts',()=>{
+  const ids=['12345678-1234-7123-8123-123456789abc','12345678-1234-7123-8123-123456789def'];
+  const names=ids.map((id,i)=>'日志 '+(i+1)+' · '+id.slice(-8));
+  const logIds=new Map(names.map((name,i)=>[name,ids[i]]));
+  const now=Date.now(),box=new Inbox(),sheet=new island.State({finish:true});
+  const text=JSON.stringify({type:'event_msg',timestamp:new Date(now).toISOString(),payload:{type:'task_started'}});
+  const feed=menuModel.combineLogs(names.map(name=>menuModel.decode(text,false,name)));
+  const layout=(titles,aliases=new Map())=>{
+    const view=menuModel.snapshot(feed,now,box);
+    view.readOnly=true;
+    menuModel.nameLogs(view.all,logIds,titles,aliases);
+    assert.deepEqual(view.added,[]);
+    assert.equal(sheet.update(view,true,now),false);
+    return sheet.layout(view,false,now,720).rows;
+  };
+  sheet.expand('all',now);
+  const two=layout(new Map(ids.map(id=>[id,'shared'])));
+  assert.deepEqual(two.map(r=>r.name),['shared','shared']);
+  assert.deepEqual(two.map(r=>r.short).sort(),ids.map(id=>id.slice(-8)));
+  assert.ok(ids.every(id=>!JSON.stringify(two).includes(id)));
+  sheet.detail=two[0].id;
+  const titles=new Map([[logIds.get(sheet.detail),'renamed']]);
+  const [renamed]=layout(titles);
+  assert.equal(renamed.name,'renamed');
+  assert.equal(renamed.token,two[0].token);
+  assert.equal(layout(titles,new Map([[sheet.detail,'alias']]))[0].name,'alias');
+  assert.equal(layout(new Map())[0].name,sheet.detail);
+  assert.equal(layout(titles)[0].name,'renamed');
+  assert.deepEqual(feed.sessions.map(s=>s.name),names);
+});
+
 test('Current Codex retains turn boundaries, ignores prompt text, hook lookalikes and late completions',()=>{
   let events=[];
   const now=Date.now();
@@ -688,7 +736,8 @@ test('Notch wings sit outside the camera and the top edge ignores the Dock',()=>
 test('Preferences ignore unrecognized data and survive source changes',()=>{
   const sheet=new island.State({delay:15,hover:false,motion:false,finish:true,secret:'ignore'});
   sheet.reset();
-  assert.deepEqual(sheet.prefs,{delay:15,hover:false,motion:false,finish:true,island:true,alerts:true});
+  assert.deepEqual(sheet.prefs,{delay:15,hover:false,motion:false,finish:true,island:true,alerts:true,titles:true});
+  assert.equal(island.preferences({titles:false}).titles,false);
   assert.deepEqual(island.preferences({delay:-10,hover:'no',finish:'yes'}),island.preferences());
   sheet.hover(true,base);
   sheet.tick(base+999);

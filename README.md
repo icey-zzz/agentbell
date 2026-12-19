@@ -26,6 +26,10 @@ Try **模拟新授权请求** in the panel. The waiting count goes from one to t
 
 Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds and shows the state even when collapsed. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
 
+Read-only Codex mode shows the session title by default, even on the collapsed strip for a single session. Expand it to see the short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
+
+Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a bell menu row for a temporary override. Clear it to restore the name. Codex stays unchanged.
+
 Open **全部会话 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
 The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the bell menu.
@@ -36,7 +40,7 @@ The initial read covers up to the last 16 MiB. Later polls read complete appende
 - A new prompt opens the panel without taking keyboard focus. Use the gear or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
-- Automatic cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
+- Automatic hook cards show the provider, short ID, state and age. Opt-in names are shown on deliberate inspection. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
 
 ![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
 

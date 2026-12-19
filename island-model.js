@@ -46,7 +46,7 @@ const BellIsland = (() => {
   function preferences(values={}) {
     return {hover:values?.hover!==false,motion:values?.motion!==false,
       delay:delays.includes(values?.delay)?values.delay:7,finish:values?.finish===true,
-      island:values?.island!==false,alerts:values?.alerts!==false};
+      island:values?.island!==false,alerts:values?.alerts!==false,titles:values?.titles!==false};
   }
 
   class State {
@@ -122,7 +122,7 @@ const BellIsland = (() => {
     }
     layout(view,demo,now,maxHeight) {
       const todo=view.all.filter(pending);
-      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:285};
+      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:view.readOnly?328:285};
       if(!this.open) return {open:false,count:todo.length};
       const all=this.tab==='all';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);
@@ -138,7 +138,7 @@ const BellIsland = (() => {
       }
       this.page=Math.max(0,Math.min(this.page,pages-1));
       const rows=list.slice(this.page*capacity,(this.page+1)*capacity).map(r=>({
-        id:r.id,token:token(r),name:safeName(r,demo,all||!!detail),source:r.source,
+        id:r.id,token:token(r),name:safeName(r,demo,all||!!detail),source:r.source,short:r.short,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?
