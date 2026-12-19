@@ -24,9 +24,9 @@ Try **模拟新授权请求** in the panel. The waiting count goes from one to t
 
 ## Follow this Codex thread
 
-Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds and shows the state even when collapsed. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
+Run `./AgentBell.command --current` from a Codex session that exposes `CODEX_THREAD_ID` (macOS, Node.js 22+). The panel checks progress every three seconds. The collapsed strip shows the cat, a dot and the running count. It stops if there is no unique match. This mode installs no hooks and cannot detect approval prompts.
 
-Read-only Codex mode shows the session title by default, even on the collapsed strip for a single session. Expand it to see the short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
+Expand the read-only list for the Codex session title and short ID. AgentBell matches the full thread ID to `thread_name` in the last 2 MiB of `$CODEX_HOME/session_index.jsonl` (under `~/.codex` by default). Missing titles fall back to numbered labels. It never derives names from messages or copies titles to signals or system notifications.
 
 Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row in the cat menu for a temporary override. Clear it to restore the name. Codex stays unchanged.
 
@@ -34,11 +34,14 @@ Open **全部会话 → 查看进度** to see the current turn's start, most rec
 
 The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the cat menu.
 
+Pick one to eight logs with **选择 Codex 日志…**. In the cat menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view does not send approval alerts or jump to terminals. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
+
 ## Top panel and settings
 
 - The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
 - Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
-- A new prompt opens the panel without taking keyboard focus. Use the gear or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
+- The green count includes only running sessions across all pages. A gray zero means none are running. The separate menu bar badge still counts sessions requiring attention.
+- A new prompt opens the panel without taking keyboard focus. Use the gear on the expanded panel or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
 - Automatic hook cards show the provider, short ID, state and age. Open the list or details yourself to see names. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
@@ -58,7 +61,7 @@ Orca and iTerm2 provide routes back to a terminal. The Codex desktop link is exp
 
 ### Session names on macOS
 
-The cat menu and manually opened list show provider icons, names and short IDs. A single named session also appears on the collapsed strip. Names refresh with new signals and periodic checks. A temporary alias takes precedence, followed by the host name, an optional project label and the numbered fallback.
+The cat menu and manually opened list show provider icons, names and short IDs. Session end removes the return target. A previously displayed name stays in memory until the row expires, you hide titles or switch sources. Names refresh with new signals and periodic checks. A temporary alias takes precedence, followed by the host name, an optional project label and the numbered fallback.
 
 | Source | Name metadata |
 | --- | --- |

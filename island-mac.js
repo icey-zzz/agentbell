@@ -136,8 +136,10 @@ function createIslandPanel(target,iconFor) {
       if(v.demo && r.state==='wait') button('finish','模拟已处理',336,y+87,136,26,r,white,dark,12);
     } else {
       button('visit',visit,20,y+72,178,34,r,white,dark);
-      button('snooze','1 分钟后提醒',208,y+72,164,34,r);
-      button('dismiss','本次忽略',382,y+72,90,34,r,null,gray);
+      if(!v.readOnly) {
+        button('snooze','1 分钟后提醒',208,y+72,164,34,r);
+        button('dismiss','本次忽略',382,y+72,90,34,r,null,gray);
+      }
     }
   }
   function toggle(action,title,on,y) {
@@ -187,29 +189,22 @@ function createIslandPanel(target,iconFor) {
     }
     const footer=v.demo?225:268;
     line(footer);
-    const source=v.demo?'模拟会话':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
+    const source=v.demo?'模拟会话':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+19,286,13,gray);
     if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
-  const compactStates={wait:'待处理',verify:'待核实',busy:'执行中',failed:'异常',interrupted:'已中断',unknown:'未知',done:'已结束'};
-  function topBar(v,view,demo,w,band) {
-    const mid=Math.floor(band/2), active=view.all[0];
-    const isSingle=view.all.length===1;
-    const brand=demo?'演示':isSingle && active.short ? active.name : v.readOnly?'Codex':'AgentBell';
-    const text=v.count?v.count+' 待办':isSingle?
-      compactStates[active.state]:
-      view.all.length?view.all.length+' 会话':'空闲';
-    const tint=v.count?amber:status[active?.state]||gray;
-    cat=picture('agentbell',v.open?18:7,mid-12,24);
-    if(!cat) glyph('bell.fill',v.open?20:10,mid-9,18,18,amber,'AgentBell');
-    label(v.open?'AgentBell':brand,v.open?48:34,mid-9,v.open?80:56,v.open?13:12,white,0.3);
+  function topBar(v,w,band,wing) {
+    const mid=Math.floor(band/2);
+    const catX=v.open?18:(wing-24)/2;
+    cat=picture('agentbell',catX,mid-12,24);
+    if(!cat) glyph('bell.fill',catX+3,mid-9,18,18,amber,'AgentBell');
     if(!v.open) {
-      box(w-87,mid-3,7,7,3.5,tint);
-      label(text,w-77,mid-9,50,12,tint,0.2);
-      button('expand','',0,0,w-34,band,null,null,white,13,brand+' · '+text+'，展开');
-      glyph('gearshape',w-30,mid-9,18,18,gray);
-      button('settings','',w-34,0,34,band,null,null,white,13,'设置');
+      const tint=v.running?status.busy:gray;
+      box(w-wing+4,mid-3,6,6,3,tint);
+      label(String(v.running),w-wing+12,mid-10,wing-19,13,tint,0.32,center);
+      button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话，展开');
     } else {
+      label('AgentBell',48,mid-9,80,13,white,0.3);
       const back=v.settings;
       glyph(back?'chevron.left':'gearshape',w-108,mid-9,18,18,gray);
       label(back?'返回':'设置',w-87,mid-9,36,12,gray,0.15);
@@ -219,16 +214,15 @@ function createIslandPanel(target,iconFor) {
   }
   function display(state,view,demo,now,controls={}) {
     const screen=$.NSScreen.screens.objectAtIndex(0);
-    const g=BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
-      screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea);
     const v=state.layout(view,demo,now,screen.visibleFrame.size.height-16);
+    const g=BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
+      screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea,v.running);
     v.readOnly=view.readOnly;
     const width=v.open?g.expanded:g.compact;
     height=g.band+(v.open?v.height:0);
     const x=Math.round(g.center-width/2);
     const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
-    const key=JSON.stringify([g,v,demo,view.all.length,view.all[0]?.state,view.all[0]?.name,view.all[0]?.short,
-      v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
+    const key=JSON.stringify([g,v,demo,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
     stopRing();
     const old=canvas;
@@ -253,7 +247,7 @@ function createIslandPanel(target,iconFor) {
     const dy=animate?start.size.height-height:0;
     canvas=$.NSView.alloc.initWithFrame($.NSMakeRect(dx,dy,width,height));
     buttons.clear();
-    topBar(v,view,demo,width,g.band);
+    topBar(v,width,g.band,g.wing);
     offset=g.band;
     if(v.open) {
       if(v.settings) drawSettings(v,state.prefs,controls,reduced);

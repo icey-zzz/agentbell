@@ -725,11 +725,16 @@ test('Notch wings sit outside the camera and the top edge ignores the Dock',()=>
   const g=island.geometry(frame,32,left,right);
   assert.equal(g.top,982);
   assert.equal(g.band,33);
-  assert.equal(g.center-g.compact/2+92,663);
-  assert.equal(g.center+g.compact/2-92,848);
+  assert.equal(g.wing,34);
+  assert.equal(g.compact,253);
+  assert.equal(g.center-g.compact/2+g.wing,663);
+  assert.equal(g.center+g.compact/2-g.wing,848);
+  assert.equal(island.geometry(frame,32,left,right,12).compact,269);
+  assert.equal(island.geometry(frame,32,left,right,100).compact,285);
   assert.ok(g.expanded>g.compact);
   const flat=island.geometry({origin:{x:-1600,y:-90},size:{width:1600,height:900}},0);
   assert.equal(flat.gap,0);
+  assert.equal(flat.compact,68);
   assert.equal(flat.center,-800);
   assert.equal(flat.top,810);
 });
@@ -1021,4 +1026,53 @@ test('The dashboard and native panel ship a local icon for each supported agent'
     assert.ok(image.readUInt32BE(16)>=96);
     assert.equal(image.readUInt32BE(16),image.readUInt32BE(20));
   }
+});
+
+test('Mixing selected logs with other hosts excludes Codex hooks without changing the feed',()=>{
+  const log={id:'selected',source:'codex',name:'log',events:[event('task_started')]};
+  const hooks=['codex','claude','gemini','antigravity'].map(source=>(
+    {id:source+':123456789abc',name:'session',source,events:[event(source==='claude'?'PermissionPrompt':'PreToolUse')]}
+  ));
+  const logs={sessions:[log],note:'progress'},signals={sessions:hooks,note:''};
+  const mixed=menuModel.withPeers(logs,signals);
+  const view=menuModel.snapshot(mixed,base,new Inbox());
+  assert.equal(view.all.length,4);
+  assert.deepEqual(view.all.filter(r=>r.source==='codex').map(r=>r.id),['selected']);
+  assert.equal(view.counts.wait,1);
+  assert.equal(logs.sessions.length,1);
+  assert.equal(signals.sessions.length,4);
+  assert.equal(menuModel.withPeers(logs,{sessions:[],note:'offline'}).sessions[0],log);
+});
+
+test('A closed session retains a previously seen title in the view but never a return target',()=>{
+  const seen=new Map(),id='claude:0123456789ab';
+  const paint=(kind,target,show=true)=>{
+    const row={id,name:'anonymous',history:[{kind}]};
+    menuModel.nameHooks([row],{[id]:target},new Map(),show,seen);
+    return row;
+  };
+  const live={title:'Local name',type:'orca'};
+  assert.equal(paint('UserPromptSubmit',live).route,'orca');
+  assert.deepEqual([...seen.values()],['Local name']);
+  assert.equal(paint('SessionEnd').name,'Local name');
+  assert.equal(paint('SessionEnd',live).route,'');
+  assert.equal(paint('SessionStart').name,'anonymous');
+  paint('Stop',live);
+  assert.equal(paint('SessionEnd',undefined,false).name,'会话 · 01234567');
+  assert.equal(seen.size,0);
+  paint('Stop',live);
+  menuModel.nameHooks([],{},new Map(),true,seen);
+  assert.equal(seen.size,0);
+});
+
+test('The closed strip counts only running sessions across all pages and never shows a name',()=>{
+  const sheet=new island.State();
+  const view={all:['wait','verify','failed','interrupted','done','unknown'].map(state=>({name:'private',state}))};
+  const strip=()=>sheet.layout(view,false,base,720);
+  assert.deepEqual(strip(),{open:false,count:1,running:0});
+  for(let i=0;i<15;i++) view.all.push({state:'busy',name:'private'});
+  assert.deepEqual(strip(),{open:false,count:1,running:15});
+  view.all.at(-1).state='done';
+  assert.equal(strip().running,14);
+  assert.equal(sheet.open,false);
 });

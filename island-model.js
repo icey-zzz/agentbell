@@ -31,15 +31,17 @@ const BellIsland = (() => {
     return lines;
   }
   // A notch divides the menu bar into two usable regions. Never put controls behind the camera.
-  function geometry(frame, topInset, left, right) {
+  function geometry(frame, topInset, left, right, running=0) {
     const top=frame.origin.y+frame.size.height;
     const a=left && left.origin.x+left.size.width, b=right?.origin.x;
     const cutout=topInset>0 && b>a && a>frame.origin.x && b<frame.origin.x+frame.size.width;
     const center=cutout?(a+b)/2:frame.origin.x+frame.size.width/2;
     const gap=cutout?Math.ceil(b-a):0;
     const band=cutout?Math.max(30,Math.ceil(topInset)+1):26;
-    const compact=gap+184;
-    return {top,center,gap,band,compact,expanded:Math.max(492,gap+264)};
+    // Just the cat on the left and a dot with the exact count on the right.
+    const wing=34+8*(String(running).length-1);
+    const compact=gap+2*wing;
+    return {top,center,gap,band,wing,compact,expanded:Math.max(492,gap+264)};
   }
 
   const delays=[3,7,15,0];
@@ -124,7 +126,7 @@ const BellIsland = (() => {
     layout(view,demo,now,maxHeight) {
       const todo=view.all.filter(pending);
       if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:demo?285:328};
-      if(!this.open) return {open:false,count:todo.length};
+      if(!this.open) return {open:false,count:todo.length,running:view.all.filter(r=>r.state==='busy').length};
       const all=this.tab==='all';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);
       const list=detail?[detail]:all?view.all:todo;

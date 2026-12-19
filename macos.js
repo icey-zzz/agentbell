@@ -211,7 +211,7 @@ function run(argv) {
     if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length) || (action==='titles' && !demo)) {
       const key=action==='finishAlert'?'finish':action;
       p[key]=!p[key];
-      if(action==='titles') {routesFor=null;routes={};}
+      if(action==='titles') {routesFor=null;routes={};seenTitles.clear();}
     } else if(action.startsWith('delay-') && BellIsland.delays.includes(Number(action.slice(6)))) {
       p.delay=Number(action.slice(6));
     } else if(!logs.length && !demo && ['send-island','send-system','send-off'].includes(action)) {
@@ -238,7 +238,7 @@ function run(argv) {
     try {
       if(!island) island=createIslandPanel(target,iconFor);
       island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now(),{
-        testing,alerts,islandMode,following
+        testing,alerts,islandMode,following,peers
       });
     } catch(error) {
       if(testing) throw error;
@@ -311,8 +311,8 @@ function run(argv) {
     paintIsland();
     scheduleIsland();
   }
-  let routes={}, routesFor, lastSweep=0;
-  const aliases=new Map();
+  let routes={}, routesFor, lastSweep=0, peers=false;
+  const aliases=new Map(), seenTitles=new Map();
   function requestFocus(sender) {
     const key=ObjC.unwrap(sender.representedObject);
     focusRow(current.all.find(r=>r.id===key));
@@ -349,7 +349,7 @@ function run(argv) {
   }
   function draw(view,now) {
     const prefix = demo ? '演示 ' : '';
-    const mode = demo ? '演示模式' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
+    const mode = demo ? '演示模式' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const title = (prefix+view.title).trim();
     const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,sheet.prefs.titles,
       view.all.map(r=>[r.id,r.name,r.short,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
@@ -415,6 +415,7 @@ function run(argv) {
       entry(m,'立即刷新','refresh:','arrow.clockwise');
     }
     entry(m,'选择 Codex 日志…','choose:','doc.text');
+    if(logs.length) entry(m,peers?'仅看所选 Codex 会话':'同时显示其他助手（只读）','peers:','rectangle.stack');
     if (logs.length || demo) entry(m,'返回本地信号','local:','arrow.uturn.left');
     if (!demo) entry(m,'试用模拟会话','demo:','arrow.left.arrow.right');
     entry(m,'打开网页版演示','openBoard:','safari');
@@ -444,7 +445,7 @@ function run(argv) {
   }
   function refresh() {
     const now = demo ? BellMenu.demoTime : Date.now();
-    let feed;
+    let feed,signals;
     try {
       if (demo) {
         feed=BellMenu.example(step);
@@ -456,7 +457,12 @@ function run(argv) {
           try { return reader(); }
           catch { return {sessions:[],note:'无法读取'}; }
         }));
-      } else feed=read();
+        if(peers) {
+          try { signals=read(); }
+          catch { signals={sessions:[],note:'其他助手的信号读取失败'}; }
+          feed=BellMenu.withPeers(feed,signals);
+        }
+      } else signals=feed=read();
     }
     catch {
       feed = {sessions:[],note:'读取失败 · 请检查信号文件权限与格式'};
@@ -472,16 +478,18 @@ function run(argv) {
       }
       let titles=new Map();
       try { if(readTitles) titles=readTitles(); } catch { /* Optional metadata. Keep progress available. */ }
-      BellMenu.nameLogs(current.all,logIds,titles,logAliases);
+      BellMenu.nameLogs(current.all.filter(r=>r.source==='codex'),logIds,titles,logAliases);
     } else readTitles=null;
-    if(!demo && !testing && !logs.length && node) {
-      const titles=sheet.prefs.titles && current.all.length>0;
-      if(feed!==routesFor || now-lastSweep>=(titles?12000:60000) || now<lastSweep) {
+    if(signals && !testing) {
+      const rows=peers?current.all.filter(r=>r.source!=='codex'):current.all;
+      const titles=sheet.prefs.titles && rows.length>0;
+      if(node && (signals!==routesFor || now-lastSweep>=(titles?12000:60000) || now<lastSweep)) {
         try {routes=helper(titles?['targets','--titles']:['targets']);}
         catch {routes={};warning='定位信息不可用，请检查接入与诊断';}
-        routesFor=feed;lastSweep=now;
+        routesFor=signals;lastSweep=now;
       }
-      BellMenu.nameHooks(current.all,routes,aliases,titles);
+      BellMenu.nameHooks(rows,routes,peers?logAliases:aliases,titles,seenTitles);
+      if(peers) for(const row of rows) row.route='';
     }
     if(hasIsland()) {
       if(sheet.update(current,alerts||demo,Date.now())) {
@@ -499,6 +507,10 @@ function run(argv) {
     islandMode=useDemo || paths.length>0 || sheet.prefs.island;
     demoResolved.clear();
     demo = useDemo;
+    peers=false;
+    routesFor=null;
+    routes={};
+    seenTitles.clear();
     following=!!currentPath && paths.length===1 && paths[0]===currentPath;
     readTitles=null;
     logIds.clear();
@@ -609,6 +621,15 @@ function run(argv) {
         try { choose(); }
         catch { warning='无法打开日志，已保留当前来源'; refresh(); }
       }),
+      'peers:':method(function(){
+        if(!logs.length || demo) return;
+        peers=!peers;
+        routesFor=null;
+        routes={};
+        seenTitles.clear();
+        refresh();
+        if(hasIsland()) showIsland('all');
+      }),
       'local:':method(function(){switchSource(false);}),
       'demo:':method(function(){switchSource(true);}),
       'openBoard:':method(function(){openFile('index.html');}),
@@ -669,7 +690,8 @@ function run(argv) {
     const screen=$.NSScreen.screens.objectAtIndex(0);
     const top=screen.frame.origin.y+screen.frame.size.height;
     const atTop=()=>Math.abs(island.panel.frame.origin.y+island.panel.frame.size.height-top)<1;
-    assert(atTop() && !sheet.open && find('settings'),'compact at physical screen edge');
+    assert(atTop() && !sheet.open && find('expand') && !find('settings'),'compact at physical screen edge');
+    assert(ObjC.unwrap(find('expand').toolTip)==='执行中 0 个会话，展开','empty running count');
     for(const name of ['agentbell','left','right',...Object.keys(AgentBell.providers)])
       assert(iconFor(name,20)?.isValid,'bundled icon '+name);
     click('设置…');
@@ -779,9 +801,15 @@ function run(argv) {
     assert(current.readOnly && current.rows[0].source==='codex' && !find('snooze'),'read-only Codex log');
     assert(current.counts.busy===1 && current.rows[0].name==='日志 1','rollout selection');
     assert(Number(item.menu.indexOfItemWithTitle('开启桌面提醒'))===-1,'progress-only mode');
+    click('同时显示其他助手（只读）');
+    assert(peers && current.readOnly && !alerts && sheet.tab==='all','combined read-only mode');
+    click('仅看所选 Codex 会话');
+    assert(!peers && current.all.length===1,'restore selected logs');
     press('collapse');
+    assert(ObjC.unwrap(find('expand').toolTip)==='执行中 1 个会话，展开','one running log');
+    press('expand');
     press('settings');
-    assert(sheet.settings && find('finishAlert') && !find('send-system'),'compact gear and read-only settings');
+    assert(sheet.settings && find('finishAlert') && !find('send-system'),'expanded gear and read-only settings');
     logAliases.set('日志 1','示例任务');
     refresh();
     assert(current.rows[0].name==='示例任务' && find('titles'),'log alias and title preference');

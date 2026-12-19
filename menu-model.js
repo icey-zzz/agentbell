@@ -90,7 +90,11 @@ const BellMenu = ((engine, examples) => {
     }
   }
 
-  function nameHooks(rows,targets,aliases,show) {
+  // SessionEnd removes the private locator. Keep only a title already shown
+  // in this view, never a terminal handle, ID for navigation or raw path.
+  function nameHooks(rows,targets,aliases,show,seen=new Map()) {
+    const visible=new Set(rows.map(r=>r.id));
+    for(const key of seen.keys()) if(!show || !visible.has(key)) seen.delete(key);
     for(const row of rows) {
       const target=targets[row.id];
       row.route=target?.type||'';
@@ -101,12 +105,23 @@ const BellMenu = ((engine, examples) => {
         continue;
       }
       const title=cleanTitle(target?.title);
-      const name=aliases.get(row.id) || (title && target.summary ? '摘要 · '+title : title) || target?.label;
+      const ended=row.history.at(-1)?.kind==='SessionEnd';
+      if(ended) row.route='';
+      if(title) seen.set(row.id,target.summary?'摘要 · '+title:title);
+      else if(!ended) seen.delete(row.id);
+      const name=aliases.get(row.id) || seen.get(row.id) || target?.label;
       if(name) {
         row.name=name;
         row.short=short;
       }
     }
+  }
+
+  // A selected Codex log owns the Codex rows in this read-only view.
+  // Never add a second copy from its hooks or mutate the cached signal feed.
+  function withPeers(logs,signals) {
+    const others=signals.sessions.filter(s=>s.source!=='codex');
+    return {sessions:logs.sessions.concat(others),note:[logs.note,signals.note].filter(Boolean).join(' · ')};
   }
 
   function combineLogs(feeds) {
@@ -151,7 +166,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,combineLogs,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,withPeers,combineLogs,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;
