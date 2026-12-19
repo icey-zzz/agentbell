@@ -162,33 +162,43 @@ function createIslandPanel(target,iconFor) {
     label(text,53,y+11,172,14,white,0.16);
   }
   function drawSettings(v,p,controls,reduced) {
-    label('灵动岛设置',20,10,200,16,white,0.35);
+    label('AgentBell 设置',20,10,200,16,white,0.35);
     label(v.demo?'仅本次演示':'自动保存到本机',300,13,170,12,gray,0,right);
     line(43);
-    setting('cursorarrow','悬停展开',48);
-    toggle('hover','悬停展开',p.hover,48);
-    setting('sparkles','收放动画',91);
-    if(reduced) label('系统已开启减少动态效果',238,103,232,12,gray,0,right);
-    else toggle('motion','收放动画',p.motion,91);
-    setting('timer','无人操作时收起',134);
-    options(['3 秒','7 秒','15 秒','手动'],BellIsland.delays.map(d=>'delay-'+d),
-      BellIsland.delays.indexOf(p.delay),134,52);
+    setting('menubar.rectangle','常驻显示',48);
+    options(['灵动岛','仅菜单栏'],['view-island','view-menu'],controls.islandMode?0:1,48,90);
     if(v.readOnly) {
-      setting('checkmark.circle','正常结束时展开',177);
-      toggle('finishAlert','正常结束时展开',p.finish,177);
+      if(controls.islandMode) {
+        setting('checkmark.circle','正常结束时展开',91);
+        toggle('finishAlert','正常结束时展开',p.finish,91);
+      } else {
+        setting('play.circle','小猫旁的数字',91);
+        label('执行中的会话数',250,103,220,12,gray,0,right);
+      }
     } else if(!v.demo) {
-      setting('bell','桌面提醒',177);
-      options(['灵动岛','系统通知','关闭'],['send-island','send-system','send-off'],
-        !controls.alerts?2:controls.islandMode?0:1,177,68);
+      const title=controls.islandMode?'灵动岛提醒':'系统通知';
+      setting('bell',title,91);
+      toggle('alerts',title,controls.alerts,91);
     } else {
-      setting('bell','桌面提醒',177);
-      label('演示模式不发送通知',250,189,220,12,gray,0,right);
+      setting('bell','桌面提醒',91);
+      label('演示模式不发送通知',250,103,220,12,gray,0,right);
     }
     if(!v.demo) {
-      setting('textformat','显示会话标题',220);
-      toggle('titles','显示会话标题',p.titles,220);
+      setting('textformat','显示会话标题',134);
+      toggle('titles','显示会话标题',p.titles,134);
     }
-    const footer=v.demo?225:268;
+    if(controls.islandMode) {
+      const y=v.demo?134:177;
+      setting('cursorarrow','悬停展开',y);
+      toggle('hover','悬停展开',p.hover,y);
+      setting('sparkles','收放动画',y+43);
+      if(reduced) label('系统已开启减少动态效果',238,y+55,232,12,gray,0,right);
+      else toggle('motion','收放动画',p.motion,y+43);
+      setting('timer','无人操作时收起',y+86);
+      options(['3 秒','7 秒','15 秒','手动'],BellIsland.delays.map(d=>'delay-'+d),
+        BellIsland.delays.indexOf(p.delay),y+86,52);
+    }
+    const footer=v.height-60;
     line(footer);
     const source=v.demo?'模拟会话':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+19,286,13,gray);
@@ -216,7 +226,7 @@ function createIslandPanel(target,iconFor) {
   }
   function display(state,view,demo,now,controls={}) {
     const screen=$.NSScreen.screens.objectAtIndex(0);
-    const v=state.layout(view,demo,now,screen.visibleFrame.size.height-16);
+    const v=state.layout(view,demo,now,screen.visibleFrame.size.height-16,controls.islandMode);
     const g=BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
       screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea,v.running);
     v.readOnly=view.readOnly;

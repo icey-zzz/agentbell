@@ -70,6 +70,8 @@ function run(argv) {
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   const bar = $.NSStatusBar.systemStatusBar;
   const item = bar.statusItemWithLength($.NSVariableStatusItemLength);
+  // A 1 → 0 transition should not nudge adjacent menu extras.
+  item.button.font = $.NSFont.monospacedDigitSystemFontOfSizeWeight(13,0);
   const scratch = testing ? ObjC.unwrap($.NSTemporaryDirectory()) + 'agentbell-' +
     ObjC.unwrap($.NSUUID.UUID.UUIDString) + '.jsonl' : '';
   const file = testing ? scratch : ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/signals.jsonl';
@@ -194,7 +196,9 @@ function run(argv) {
   const sheet=new BellIsland.State(saved), demoResolved=new Set();
   const livePrefs=sheet.prefs;
   if(demo) sheet.prefs=BellIsland.preferences();
-  let island, islandTimer, islandMode=demo || sheet.prefs.island, islandNotices=0;
+  // The launch flag previews the menu bar without overwriting the saved placement.
+  let menuLaunch=argv[3]==='--menu';
+  let island, islandTimer, islandMode=!menuLaunch && sheet.prefs.island, islandNotices=0;
   alerts=alerts && sheet.prefs.alerts;
   function saveSettings() {
     if(!defaults || demo) return;
@@ -206,17 +210,26 @@ function run(argv) {
     paintIsland();
     scheduleIsland();
   }
+  function setPlacement(useIsland,fromSettings=false) {
+    if(!fromSettings) hideIsland();
+    if(!demo) menuLaunch=false;
+    islandMode=sheet.prefs.island=useIsland;
+    saveSettings();
+    refresh();
+  }
   function applySetting(action) {
     const p=sheet.prefs;
-    if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length) || (action==='titles' && !demo)) {
+    if(action==='view-island' || action==='view-menu') {
+      setPlacement(action==='view-island',true);
+      return;
+    } else if(action==='hover' || action==='motion' || (action==='finishAlert' && logs.length) || (action==='titles' && !demo)) {
       const key=action==='finishAlert'?'finish':action;
       p[key]=!p[key];
       if(action==='titles') {routesFor=null;routes={};seenTitles.clear();}
     } else if(action.startsWith('delay-') && BellIsland.delays.includes(Number(action.slice(6)))) {
       p.delay=Number(action.slice(6));
-    } else if(!logs.length && !demo && ['send-island','send-system','send-off'].includes(action)) {
-      islandMode=p.island=action!=='send-system';
-      alerts=p.alerts=action!=='send-off';
+    } else if(!logs.length && !demo && action==='alerts') {
+      alerts=p.alerts=!alerts;
       warning='';
     } else return;
     saveSettings();
@@ -253,6 +266,7 @@ function run(argv) {
     scheduleIsland();
   }
   function showIsland(tab) {
+    if(!islandMode) return;
     sheet.expand(tab || (sheet.ready?'todo':'all'),Date.now());
     paintIsland();
     scheduleIsland();
@@ -348,19 +362,18 @@ function run(argv) {
     refresh();
   }
   function draw(view,now) {
-    const prefix = demo ? '演示 ' : '';
     const mode = demo ? '演示模式' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
-    const title = (prefix+view.title).trim();
-    const stamp = JSON.stringify([mode,step,alerts,islandMode,warning,view.summary,view.note,sheet.prefs.titles,
+    const badge = BellMenu.badge(view,islandMode,demo);
+    const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,warning,view.summary,view.note,sheet.prefs.titles,
       view.all.map(r=>[r.id,r.name,r.short,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
-    const desc = mode+' · '+view.summary;
     const button = item.button;
     button.image = iconFor('agentbell',20) || image(view.symbol,'AgentBell');
     button.imagePosition = $.NSImageLeft;
-    button.title = title ? ' '+title : '';
-    button.toolTip = 'AgentBell · '+desc;
+    button.title = badge.text ? '\u2009'+badge.text : '';
+    button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary;
+    button.accessibilityLabel = 'AgentBell · '+badge.label+' · '+mode;
     entry(m,'AgentBell   /   '+mode+(demo?'':' · 近 24 小时'));
     entry(m,view.summary);
     if (view.note) entry(m,view.note);
@@ -407,8 +420,7 @@ function run(argv) {
     m.addItem($.NSMenuItem.separatorItem);
     entry(m,'设置…','settings:','gearshape');
     if(islandMode) entry(m,'展开灵动岛','showIsland:','rectangle.topthird.inset.filled');
-    if(logs.length) entry(m,islandMode?'隐藏灵动岛':'显示灵动岛','islandMode:','rectangle.topthird.inset.filled');
-    if(!demo && !logs.length) entry(m,islandMode?'改用系统通知':'改用灵动岛','islandMode:','bell');
+    entry(m,islandMode?'仅用菜单栏':'显示灵动岛','islandMode:',islandMode?'menubar.rectangle':'rectangle.topthird.inset.filled');
     if (demo) entry(m,BellMenu.demoButtons[step],'advance:','forward.end');
     else {
       if (!logs.length) entry(m,alerts?'关闭桌面提醒':'开启桌面提醒','toggleAlerts:',alerts?'bell.slash':'bell');
@@ -503,8 +515,8 @@ function run(argv) {
   }
   function switchSource(useDemo, paths = []) {
     hideIsland();
-    sheet.prefs=useDemo ? BellIsland.preferences() : livePrefs;
-    islandMode=useDemo || paths.length>0 || sheet.prefs.island;
+    sheet.prefs=useDemo ? BellIsland.preferences({island:islandMode}) : livePrefs;
+    islandMode=sheet.prefs.island && !menuLaunch;
     demoResolved.clear();
     demo = useDemo;
     peers=false;
@@ -604,18 +616,12 @@ function run(argv) {
       'ringTick:':method(()=>island?.ringTick()),
       'settings:':method(openSettings),
       'showIsland:':method(function(){showIsland();}),
-      'islandMode:':method(function(){
-        hideIsland();
-        islandMode=!islandMode;
-        if(!logs.length && !demo) {sheet.prefs.island=islandMode;saveSettings();}
-        warning='';
-        refresh();
-      }),
+      'islandMode:':method(function(){setPlacement(!islandMode);}),
       'snooze:':method(function(sender){mute(sender,true);}),
       'dismiss:':method(function(sender){mute(sender,false);}),
       'refresh:':method(refresh),
       'toggleAlerts:':method(function(){
-        refresh(); alerts=!alerts; sheet.prefs.alerts=alerts; saveSettings(); warning=''; refresh();
+        refresh(); applySetting('alerts');
       }),
       'advance:':method(advance), 'choose:':method(function(){
         try { choose(); }
@@ -695,18 +701,24 @@ function run(argv) {
     for(const name of ['agentbell','left','right',...Object.keys(AgentBell.providers)])
       assert(iconFor(name,20)?.isValid,'bundled icon '+name);
     click('设置…');
-    assert(atTop() && sheet.settings && find('return') && find('send-system'),'settings from menu');
+    assert(atTop() && sheet.settings && find('return') && find('view-menu'),'settings from menu');
     press('titles');
     assert(!sheet.prefs.titles,'hook title privacy');
     press('titles');
     press('hover');
     press('delay-15');
-    press('send-system');
+    press('view-menu');
     assert(!sheet.prefs.hover && sheet.prefs.delay===15 && !islandMode && sheet.settings,'live settings');
+    assert(!alerts && !find('hover') && find('alerts'),'switching to the menu keeps notifications off');
     press('return');
     assert(!island.panel.visible,'system mode closes island');
+    const badgeText=()=>ObjC.unwrap(item.button.title).trim();
+    assert(badgeText()==='0' && item.button.image.isValid,'idle menu bar cat and zero');
     click('设置…');
-    press('send-off');
+    press('alerts');
+    assert(alerts && !islandMode,'enable system alerts without changing placement');
+    press('alerts');
+    press('view-island');
     press('hover');
     press('delay-7');
     press('collapse');
@@ -758,6 +770,9 @@ function run(argv) {
     assert(current.title==='3','tool result');
     click('模拟任务结束');
     assert(current.counts.done===2,'task ended');
+    click('仅用菜单栏');
+    click('重置演示');
+    assert(!sheet.open && !island.panel.visible && badgeText()==='演示 1' && livePrefs.island,'isolated menu demo');
     signal('PermissionPrompt');
     click('返回本地信号');
     assert(current.title==='1' && !current.added.length,'no replay on attach');
@@ -776,14 +791,19 @@ function run(argv) {
     signal('Stop','中'.repeat(720000)+'\n');
     click('立即刷新');
     assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');
-    click('改用系统通知');
-    assert(!island.panel.visible,'hide island');
+    click('仅用菜单栏');
+    assert(!island.panel.visible && badgeText()==='0','hide island');
+    const idleWidth=item.button.bounds.size.width;
     signal('UserPromptSubmit');
+    click('立即刷新');
+    assert(badgeText()==='1' && ObjC.unwrap(item.button.toolTip).includes('执行中 1'),'menu shows running count');
+    assert(item.button.bounds.size.width===idleWidth,'single-digit counts keep a stable width');
     signal('PermissionPrompt');
     click('立即刷新');
     click('立即刷新');
     assert(simulatedAlerts===1 && islandNotices===1,'one system banner only');
-    click('改用灵动岛');
+    assert(badgeText()==='0' && current.title==='1' && !island.panel.visible,'waiting is not running');
+    click('显示灵动岛');
     assert(island.panel.visible && !sheet.open,'mode switch does not replay');
     click('展开灵动岛');
     const old=find('dismiss');
@@ -809,7 +829,7 @@ function run(argv) {
     assert(ObjC.unwrap(find('expand').toolTip)==='1 running · 点击展开','one running log');
     press('expand');
     press('settings');
-    assert(sheet.settings && find('finishAlert') && !find('send-system'),'expanded gear and read-only settings');
+    assert(sheet.settings && find('finishAlert') && !find('alerts'),'expanded gear and read-only settings');
     logAliases.set('日志 1','示例任务');
     refresh();
     assert(current.rows[0].name==='示例任务' && find('titles'),'log alias and title preference');
@@ -821,8 +841,14 @@ function run(argv) {
     press('finishAlert');
     press('return');
     assert(sheet.prefs.finish && sheet.tab==='all' && atTop(),'return to live session');
-    click('隐藏灵动岛');
-    assert(!island.panel.visible,'hide without system banners');
+    click('仅用菜单栏');
+    assert(!island.panel.visible && badgeText()==='1' && !alerts,'hide without system banners');
+    click('选择 Codex 日志…');
+    assert(!island.panel.visible && !islandMode && badgeText()==='1','new logs retain menu-only placement');
+    click('设置…');
+    assert(find('view-island') && !find('finishAlert') && !find('alerts'),'read-only menu settings');
+    press('return');
+    assert(!island.panel.visible,'menu settings close without an idle island');
     click('显示灵动岛');
     assert(island.panel.visible && find('expand'),'show again');
     const follow=createReader(scratch,'当前会话',true);
@@ -851,7 +877,7 @@ function run(argv) {
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
+    return 'PASS AgentBell macOS · menu-only cat and running count, screen edge, settings, panel actions, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
   }
   try {
     if(currentPath) switchSource(false,[currentPath]);

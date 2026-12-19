@@ -143,6 +143,14 @@ const BellMenu = ((engine, examples) => {
     return {sessions,note:''};
   }
 
+  // The running count follows the cat when the notch strip is hidden.
+  // Keep the attention count separate so a prompt never looks like work in progress.
+  function badge(view,islandMode,demo=false) {
+    const value=islandMode ? view.title : String(view.counts.busy);
+    const label=islandMode ? '需关注 '+(value||'0') : '执行中 '+value;
+    return {text:demo ? ('演示 '+value).trim() : value,label};
+  }
+
   function snapshot(feed, now, inbox, reminderTime=now) {
     const rows=[];
     for (const {id,name,events,source} of feed.sessions) {
@@ -166,7 +174,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,withPeers,combineLogs,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,withPeers,combineLogs,badge,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;

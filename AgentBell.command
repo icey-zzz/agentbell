@@ -1,16 +1,25 @@
 #!/bin/sh
 # Run plain JavaScript in the built-in macOS script host. No install or build.
 set -eu
-case "${1-}" in
-  ''|--demo|--current|--self-test|--timing-test) ;;
-  *) echo 'Usage: ./AgentBell.command [--demo | --current | --self-test | --timing-test]' >&2; exit 2 ;;
-esac
+usage() {
+  echo 'Usage: ./AgentBell.command [--menu] [--demo | --current] or ./AgentBell.command --self-test | --timing-test' >&2
+  exit 2
+}
+mode='' placement=''
+for option in "$@"; do
+  case "$option" in
+    --menu) [ -z "$placement" ] || usage; placement=$option ;;
+    --demo|--current|--self-test|--timing-test) [ -z "$mode" ] || usage; mode=$option ;;
+    *) usage ;;
+  esac
+done
+case "$mode" in --*-test) [ -z "$placement" ] || usage ;; esac
 if [ "$(uname -s)" != Darwin ]; then
   echo 'The menu bar needs macOS. Open index.html for the browser dashboard.' >&2
   exit 1
 fi
 cd -P "$(dirname "$0")"
-if [ "${1-}" != --self-test ] && [ "${1-}" != --timing-test ]; then
+if [ "$mode" != --self-test ] && [ "$mode" != --timing-test ]; then
   echo 'AgentBell · 点击菜单栏的小猫查看会话。保留这个窗口，选择「退出 AgentBell」或按 Ctrl+C 结束。'
 fi
 node_bin=$(command -v node || true)
@@ -19,9 +28,9 @@ if [ -z "$node_bin" ]; then
     if [ -x "$bin" ]; then node_bin=$bin; break; fi
   done
 fi
-if [ "${1-}" = --current ]; then
+if [ "$mode" = --current ]; then
   if [ -z "$node_bin" ]; then echo '需要 Node.js 来定位当前 Codex 会话。' >&2; exit 1; fi
   AGENTBELL_CURRENT_LOG=$("$node_bin" ./current.cjs)
   export AGENTBELL_CURRENT_LOG
 fi
-cat engine.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "${1-}" "$node_bin"
+cat engine.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "$mode" "$node_bin" "$placement"

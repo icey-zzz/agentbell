@@ -125,9 +125,12 @@ const BellIsland = (() => {
       this.focusId=fresh.id;
       return true;
     }
-    layout(view,demo,now,maxHeight) {
+    layout(view,demo,now,maxHeight,islandMode=this.prefs.island) {
       const todo=view.all.filter(pending);
-      if(this.settings) return {open:true,settings:true,demo,count:todo.length,height:demo?285:328};
+      if(this.settings) {
+        const rows=(demo?2:3)+(islandMode?3:0);
+        return {open:true,settings:true,demo,count:todo.length,height:113+43*rows};
+      }
       if(!this.open) return {open:false,count:todo.length,running:view.all.filter(r=>r.state==='busy').length};
       const all=this.tab==='all';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);

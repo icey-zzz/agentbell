@@ -498,6 +498,32 @@ function harness() {
   update();
   return {add,sheet,box,update,feed};
 }
+test('Menu-only counts all running sessions, even off-page, independently of attention',()=>{
+  const {add,update}=harness();
+  add('request');
+  add('finished','Stop');
+  const waiting=update().view;
+  assert.deepEqual(menuModel.badge(waiting,false),{text:'0',label:'执行中 0'});
+  assert.deepEqual(menuModel.badge(waiting,true),{text:'1',label:'需关注 1'});
+  for(let i=0;i<15;i++) add('busy-'+i,'UserPromptSubmit').source=i%2?'codex':'claude';
+  const active=update().view;
+  assert.ok(active.hidden>0);
+  assert.deepEqual(menuModel.badge(active,false),{text:'15',label:'执行中 15'});
+  assert.equal(menuModel.badge(active,true).text,'1');
+  assert.equal(menuModel.badge(active,false,true).text,'演示 15');
+});
+test('Menu-only placement survives a preferences reload, independently of reminders',()=>{
+  for(const alerts of [false,true]) {
+    const prefs=island.preferences({island:false,alerts});
+    const sheet=new island.State(JSON.parse(JSON.stringify(prefs)));
+    sheet.reset();
+    assert.equal(sheet.prefs.island,false);
+    assert.equal(sheet.prefs.alerts,alerts);
+    sheet.configure();
+    const settings=mode=>sheet.layout({all:[]},false,base,800,mode);
+    assert.ok(settings().height<settings(true).height);
+  }
+});
 test('Island interrupts only on explicit prompts, masks aliases, and retracts after a result',()=>{
   const {add,sheet,update}=harness();
   add('a','PermissionRequest');add('b','PostToolUseFailure');

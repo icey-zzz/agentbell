@@ -36,6 +36,12 @@ The initial read covers up to the last 16 MiB. Later polls read complete appende
 
 Pick one to eight logs with **选择 Codex 日志…**. In the cat menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view does not send approval alerts or jump to terminals. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
 
+## Menu bar only
+
+Click the cat and choose **仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary, click to browse sessions, or choose **显示灵动岛** to restore the top panel.
+
+You can also use **设置… → 常驻显示**. Your choice stays on this Mac and follows you across log selections. To try it for one launch, run `./AgentBell.command --current --menu` or `./AgentBell.command --demo --menu`. The flag alone leaves the saved preference intact.
+
 ## Top panel and settings
 
 - The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
@@ -44,7 +50,7 @@ Pick one to eight logs with **选择 Codex 日志…**. In the cat menu, **同�
 - A new prompt opens the panel without taking keyboard focus. Use the gear on the expanded panel or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
 - **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
-- Automatic hook cards show the provider, short ID, state and age. Open the list or details yourself to see names. The panel can be visible during screen sharing. To use system banners instead, choose **改用系统通知** in the menu. **关闭桌面提醒** disables automatic alerts. Preferences stay on this Mac. Demo changes are temporary. The panel and system banners never fire together.
+- Automatic hook cards show the provider, short ID, state and age. Open the list or details yourself to see names. The panel can be visible during screen sharing. With desktop alerts enabled, menu-only mode uses system banners and the top panel uses cards. Changing placement keeps muted alerts off. Demo changes are temporary.
 
 ![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
 
@@ -106,7 +112,7 @@ User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
 
 A plain stop, a session closing, or inactivity alone cannot identify an interruption. The status does not imply who interrupted the turn. To try this in the browser demo, select **已中断** and click **模拟开始新一轮**.
 
-The menu bar badge counts unsilenced sessions in the first three categories. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
+With the top panel visible, the menu bar badge counts unsilenced sessions in the first three categories. In menu-only mode it counts running sessions. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
 
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
