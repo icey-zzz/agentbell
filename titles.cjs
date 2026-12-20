@@ -19,6 +19,10 @@ function projects(source,env) {
 // Stored only with the expiring private locator, independently of terminal routing.
 // Hash the project component: Claude's directory names can encode the entire cwd.
 function reference(source,input,env,previous) {
+  if(source==='pi') {
+    const title=cleanTitle(input.session_title);
+    return title ? {custom:title} : undefined;
+  }
   const id=source==='antigravity'?input.conversationId:input.session_id;
   if(!uuid(id)) return;
   const ref={id};
@@ -160,6 +164,7 @@ function titlesFor(records,env=process.env) {
   for(const [key,row] of Object.entries(records)) {
     const source=key.split(':')[0];
     const ref=row.ref || (row.target?.type==='codex'?row.target:null);
+    if(source==='pi' && cleanTitle(ref?.custom)) result.set(key,{title:cleanTitle(ref.custom)});
     if(!uuid(ref?.id) || source+':'+hash(ref.id)!==key) continue;
     if(source==='codex') codex.add(ref.id);
     else if(source==='antigravity' && apps.includes(ref.app)) {

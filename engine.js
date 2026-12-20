@@ -9,7 +9,8 @@ const AgentBell = (() => {
     SubagentStart: '子任务启动', SubagentStop: '子任务结束',
     Stop: '主任务停止输出', Interrupt: '本轮被中断', SessionEnd: '会话已关闭',
     PermissionPrompt: '已出现授权提示', InputPrompt: '已出现交互提示', ElicitationResult:'交互已回应',
-    StopFailure:'本轮执行失败', PostToolUseFailure:'工具执行失败',
+    ReviewPrompt:'等待文档审阅', BrowserPrompt:'等待浏览器交互',
+    LimitReached:'本轮达到执行上限', StopFailure:'本轮执行失败', PostToolUseFailure:'工具执行失败',
     SessionStart:'会话已打开', PreCompress:'开始压缩上下文', PreInvocation:'模型开始处理',
     PostInvocation:'模型返回，等待后续步骤', BackgroundWork:'仍有后台任务',
     task_started: '本轮开始', task_complete: '本轮结束', turn_aborted: '本轮中断',
@@ -18,6 +19,10 @@ const AgentBell = (() => {
   const hooks = ['UserPromptSubmit','PreToolUse','PermissionRequest','PostToolUse',
     'PreCompact','PostCompact','SubagentStart','SubagentStop','Stop','Interrupt','SessionEnd'];
   // Only these normalized events may be emitted by each host, even when importing files.
+  const traeEvents=['SessionStart','UserPromptSubmit','PreToolUse','PostToolUse','Stop',
+    'PermissionPrompt','InputPrompt','ReviewPrompt','BrowserPrompt'];
+  const genericEvents=[...hooks,'SessionStart','PermissionPrompt','InputPrompt','ReviewPrompt',
+    'BrowserPrompt','ElicitationResult','StopFailure','PostToolUseFailure','BackgroundWork'];
   const providers = {
     codex:{name:'Codex',mark:'⌘',events:hooks},
     claude:{name:'Claude Code',mark:'✳',events:[...hooks,'SessionStart','PermissionPrompt','InputPrompt',
@@ -25,8 +30,21 @@ const AgentBell = (() => {
     gemini:{name:'Gemini CLI',mark:'✦',events:['SessionStart','SessionEnd','UserPromptSubmit',
       'PreToolUse','PostToolUse','PostToolUseFailure','PermissionPrompt','PreCompress','Stop']},
     antigravity:{name:'Antigravity',mark:'△',events:['SessionStart','PreInvocation','PostInvocation',
-      'PreToolUse','PostToolUse','PostToolUseFailure','BackgroundWork','Stop','StopFailure','Interrupt']}
+      'PreToolUse','PostToolUse','PostToolUseFailure','BackgroundWork','Stop','StopFailure','LimitReached','Interrupt']},
+    pi:{name:'Pi',mark:'π',events:['SessionStart','UserPromptSubmit','PreToolUse','PostToolUse',
+      'PostToolUseFailure','InputPrompt','ElicitationResult','Stop','StopFailure','Interrupt','SessionEnd']},
+    trae:{name:'TRAE',mark:'T',events:traeEvents},
+    'trae-cn':{name:'TRAE CN',mark:'T',icon:'trae',events:traeEvents},
+    'gemini-app':{name:'Gemini 桌面端',mark:'✦',icon:'gemini',events:[]}, // Native, memory only.
+    generic:{name:'通用 Hook',mark:'◇',icon:'agentbell',events:genericEvents}
   };
+  const adapterId=s=>typeof s==='string' && /^[a-z][a-z0-9-]{0,31}$/.test(s) && !Object.hasOwn(providers,s);
+  const prompts=['PermissionPrompt','InputPrompt','ReviewPrompt','BrowserPrompt'];
+  function sourceName(source,e) {
+    if(source==='generic' && adapterId(e?.adapter)) return 'Hook · '+e.adapter;
+    if(source==='antigravity') return 'Antigravity'+({ide:' IDE',app:' App',cli:' CLI'}[e?.surface]||'')+(e?.child?' · 子任务':'');
+    return Object.hasOwn(providers,source)?providers[source].name:'未知来源';
+  }
   const interruptions = ['Interrupt','turn_aborted'];
   const finished = ['Stop', 'SessionEnd', 'task_complete', ...interruptions];
   const maxAge = 120000;
@@ -59,6 +77,14 @@ const AgentBell = (() => {
         e = { source, kind: row.kind, ts: row.ts, agent: id(row.agent), turn: id(row.turn), tool: id(row.tool),
           call:id(row.call),request:id(row.request) };
         if (row.agentbell===1 && validLabel(row.label)) e.label = row.label;
+        if(source==='generic') {
+          if(!adapterId(row.adapter)) {skipped++;continue;}
+          e.adapter=row.adapter;
+        }
+        if(source==='antigravity') {
+          if(['app','ide','cli'].includes(row.surface)) e.surface=row.surface;
+          if(row.child===true) e.child=true;
+        }
       } else if (row?.type === 'event_msg') {
         const p = row.payload;
         let kind = p?.type;
@@ -100,7 +126,10 @@ const AgentBell = (() => {
           Number.isSafeInteger(ts) && ts<=now+30000 && ts>now-day) this.marks.set(id,{state,ts});
       }
     }
-    storable(id) {return /^(codex|claude|gemini|antigravity):[a-f0-9]{12}$/.test(id);}
+    storable(id) {
+      const match=typeof id==='string' && /^([a-z-]+):[a-f0-9]{12}$/.exec(id);
+      return !!match && Object.hasOwn(providers,match[1]) && providers[match[1]].events.length>0;
+    }
     records(now) {
       const records=[];
       for(const [id,{state,ts}] of this.marks) {
@@ -133,9 +162,9 @@ const AgentBell = (() => {
 
   function classify(events, now = Date.now()) {
     let turn='', end=false, started=false, last, compacting=false, failure, interrupted;
-    let progress,completedAt;
+    let progress,completedAt,piTurn=false;
     const children=new Set(), pending=[], history=[];
-    const finishedTurns=new Set(), calls=new Map();
+    const finishedTurns=new Set(), calls=new Map(), returned=new Set();
     function candidates(e,kind) {
       const pool=pending.filter(p=>p.input===kind && (!e.agent || !p.agent || p.agent===e.agent));
       for(const key of ['request','call']) {
@@ -156,7 +185,7 @@ const AgentBell = (() => {
       else for(const p of matches) p.uncertain=true;
     }
     function request(e) {
-      const input=e.kind==='InputPrompt';
+      const input=['InputPrompt','ReviewPrompt','BrowserPrompt'].includes(e.kind);
       const prompt=e.kind!=='PermissionRequest';
       // Gemini CLI can omit both identifiers on a permission notification.
       if(e.source==='gemini' && !e.tool && calls.size===1) e={...e,tool:calls.values().next().value};
@@ -183,6 +212,10 @@ const AgentBell = (() => {
     for (const e of events) {
       const k=e.kind;
       if(!Object.hasOwn(labels,k)) continue;
+      // Pi commands can open dialogs even between model turns. Restoring a
+      // settled outcome must not produce a second unread completion.
+      const piDialog=e.source==='pi' && last?.kind!=='SessionEnd' &&
+        (k==='InputPrompt' || (k==='ElicitationResult' && pending.some(p=>p.input)));
       const child=k==='SubagentStart'||k==='SubagentStop';
       if(k==='UserPromptSubmit'||k==='task_started'||k==='SessionStart'||(k==='PreInvocation' && end)) {
         if(e.turn && finishedTurns.has(e.turn)) continue;
@@ -198,14 +231,16 @@ const AgentBell = (() => {
         pending.length=0;
         failure=null;
         calls.clear();
+        returned.clear();
       } else if(!child) {
         if(turn && e.turn && e.turn!==turn) continue;
         if(!turn && e.turn) turn=e.turn;
         if((k==='item_completed'||k==='token_count') && (!started||end)) continue;
-        if(end && !finished.includes(k) && k!=='PreCompact' && k!=='PostCompact') continue;
+        if(end && !piDialog && !finished.includes(k) && k!=='PreCompact' && k!=='PostCompact') continue;
       }
+      if(e.source==='pi' && !piDialog) piTurn=k!=='SessionStart' && !finished.includes(k);
       // Preserve the first explicit terminal outcome across routine cleanup signals.
-      if(interruptions.includes(k) && !interrupted && failure?.kind!=='StopFailure') interrupted=e;
+      if(interruptions.includes(k) && !interrupted && !['StopFailure','LimitReached'].includes(failure?.kind)) interrupted=e;
       if(progress) {
         if(k==='item_completed') progress.activity=e.ts;
         if(k==='token_count' && !progress.activity) progress.usage=e.ts;
@@ -213,15 +248,31 @@ const AgentBell = (() => {
       }
       if(k==='SubagentStart') children.add(e.agent||'?');
       if(k==='SubagentStop') children.delete(e.agent||'?');
+      const trae=e.source==='trae' || e.source==='trae-cn';
+      const mappedTool=trae || e.source==='generic';
+      if(mappedTool && e.call && (prompts.includes(k) || k==='PermissionRequest') && returned.has(e.call)) continue;
       if(k==='PreToolUse') {
         if(e.call) calls.set(e.call,e.tool);
         else if(e.source==='gemini') calls.set(Symbol(),e.tool);
       }
       if(k==='PreCompact') compacting=true;
       if(k==='PostCompact') compacting=false;
-      if(['PermissionRequest','PermissionPrompt','InputPrompt'].includes(k)) request(e);
+      if(k==='PermissionRequest'||prompts.includes(k)) request(e);
       if(k==='PostToolUse' || k==='PostToolUseFailure') {
-        settle(e,false);
+        if(mappedTool && e.call) returned.add(e.call);
+        if(trae) {
+          // Asynchronous TRAE notifications can lack tool IDs. A later result
+          // for some other tool isn't enough to clear an unidentified prompt.
+          for(const p of candidates(e,false)) if(!p.call || !e.call) p.uncertain=true;
+          if(e.call) {
+            const hits=pending.filter(p=>!p.input && p.call===e.call);
+            if(hits.length===1) pending.splice(pending.indexOf(hits[0]),1);
+          }
+        } else settle(e,false);
+        if(e.call && mappedTool) {
+          const matches=pending.filter(p=>p.input && p.call===e.call);
+          if(matches.length===1) pending.splice(pending.indexOf(matches[0]),1);
+        }
         if(e.call) calls.delete(e.call);
         else if(e.source==='gemini') {
           const call=[...calls].find(([key,name])=>typeof key==='symbol' && name===e.tool);
@@ -230,8 +281,9 @@ const AgentBell = (() => {
         failure=k==='PostToolUseFailure'?e:null;
       }
       if(k==='ElicitationResult') settle(e,true);
-      if(k==='StopFailure') failure=e;
-      if(finished.includes(k) || k==='StopFailure') {
+      const stopped=k==='StopFailure'||k==='LimitReached';
+      if(stopped) failure=e;
+      if(finished.includes(k) || stopped) {
         pending.length=0;
         compacting=false;
         end=true;
@@ -251,11 +303,13 @@ const AgentBell = (() => {
     const explicit=open.filter(p=>p.prompt && !p.uncertain && now-p.prompt<=maxAge);
     if(open.length) {
       const active=explicit.length?explicit:open;
-      const reason=explicit.length ? (explicit[0].input?'有交互提示，等待你回应':'已出现授权提示，请回到会话确认') :
+      const prompt=explicit[0]?.kind;
+      const reason=explicit.length ? (prompt==='ReviewPrompt'?'请回到会话审阅文档':prompt==='BrowserPrompt'?'请回到浏览器完成交互':
+        explicit[0].input?'有交互提示，等待你回应':'已出现授权提示，请回到会话确认') :
         open.some(p=>p.uncertain)?'并行或同名调用，暂时无法确认哪一项已处理':
         open.some(p=>p.prompt)?'提示已超过两分钟，尚未看到明确结果':'曾发起授权请求，可能已由系统处理';
       return {...result(explicit.length?'wait':'verify',reason,Math.min(...active.map(p=>p.ts))),
-        requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
+        prompt,requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
     }
     if(interrupted) return result('interrupted',children.size ?
       '主任务已中断，仍有 '+children.size+' 个子任务未收到结束信号' :
@@ -268,7 +322,8 @@ const AgentBell = (() => {
       return done;
     }
     if(now-last.ts>maxAge) return result('unknown','超过 2 分钟没有确认状态的新证据');
-    if(last.kind==='SessionStart') return result('unknown','会话已打开，等待任务信号');
+    if(last.kind==='SessionStart' || (last.source==='pi' && last.kind==='ElicitationResult' && !piTurn))
+      return result('unknown','会话已打开，等待任务信号');
     if(compacting) return result('busy','正在压缩上下文');
     if(children.size) return result('busy','仍有 '+children.size+' 个子任务未结束');
     if(last.kind==='SubagentStop' && !started) return result('unknown','子任务已结束，主任务状态未知');
@@ -342,7 +397,7 @@ const AgentBell = (() => {
       return [...added];
     }
   }
-  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare,
+  return {parse,classify,baseline,labels,hooks,providers,sourceName,adapterId,prompts,maxAge,validLabel,Inbox,day,attention,priority,compare,
     isActive,windows,listPreferences,SessionList};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

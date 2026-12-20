@@ -1,6 +1,6 @@
 # AgentBell
 
-**Find the coding agent waiting for you.** A small panel at the top of your Mac brings together local Codex, Claude Code, Gemini CLI and Antigravity sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
+**Find the coding agent waiting for you.** A small panel at the top of your Mac brings together local Codex, Claude Code, Gemini CLI, Antigravity, Pi and TRAE sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
@@ -8,7 +8,7 @@
 
 ## Quick start
 
-For the v0.5 alpha with the top panel, use **Code → Download ZIP** on the **main** branch and extract the entire folder. The older alpha.4 release covers Codex and Claude Code. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
+For the v0.6 alpha with the top panel, use **Code → Download ZIP** on the **main** branch and extract the entire folder. The older alpha.4 release covers Codex and Claude Code. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
 
 | Try it | What to open |
 | --- | --- |
@@ -89,7 +89,13 @@ Returning from recent, current or selected Codex logs requires Node.js. AgentBel
 | Codex | Local permission requests, tool activity, turn boundaries and subagents | An authorization request may be reviewed automatically. AgentBell flags it for verification. |
 | Claude Code | Tool and subagent events, explicit permission prompts, interaction dialogs and failures | Some prompt notifications arrive after an idle delay. |
 | [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | Tool permission prompts, tool outcomes, context compression and turn boundaries | CLI only. Canceling a prompt can leave it unresolved until the next signal. |
-| [Antigravity](https://antigravity.google/docs/hooks/) · experimental | Model and tool progress, background work, explicit errors and idle stops | No dedicated approval event. No desktop conversation deep link. |
+| [Antigravity](https://antigravity.google/docs/hooks/) · experimental | App, IDE and CLI when identifiable, separate subagent rows, background work, limits and errors | No dedicated approval event. Desktop return is app-level only. |
+| [Pi](https://docs.pi.dev/latest/extensions) · 1.10 | Named sessions, blocking UI prompts, tools and final settlement after retries | Requires an extension. Early `agent_end` does not close a turn. |
+| [TRAE / TRAE CN](https://docs.trae.cn/ide_hook-configuration-reference?lang=zh) | Permissions, questions, document review and browser interaction | Separate IDE configurations. Some notifications lack a tool ID. |
+| Gemini for Mac · experimental | One running row while a generation control is visible | Off by default. No conversation names, completion, history or approvals. |
+| [Generic hooks](docs/adapters.md) | Standard input or a small JSON mapping | Host must support passive events. No window targeting. |
+
+**切回应用** brings an existing, uniquely identified app to the front. It cannot select a specific conversation and does not mark a result as read.
 
 Orca and iTerm2 provide routes back to a terminal. The Codex desktop link is experimental. The browser view stays local to the page. AgentBell never grants permission or types into a session.
 
@@ -103,6 +109,8 @@ The cat menu and manually opened list show provider icons, names and short IDs. 
 | Claude Code | Custom titles take precedence over automatic titles. AgentBell checks matching `custom-title` and `ai-title` records and supports [SessionStart custom titles](https://code.claude.com/docs/en/hooks#sessionstart). |
 | Gemini CLI | [Session metadata](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingTypes.ts) may contain a `summary`. AgentBell labels it **摘要** (summary). It may differ from the name in the host. |
 | Antigravity | The [hook ID and application directory](https://antigravity.google/docs/hooks/) select a title in the existing app, IDE or CLI index. Experimental, requires a compatible index and the macOS SQLite utility. |
+
+Pi uses the host's explicit session name. TRAE and generic hooks use labels or short identifiers. Gemini for Mac shows app activity only.
 
 Log reads are bounded. If matching metadata is missing, inaccessible or outside the read window, AgentBell falls back without using a message, preview or command. The web dashboard cannot access private host indexes. Turn off **显示会话标题** to hide names, summaries and aliases and stop title lookups. This display preference leaves hooks installed.
 
@@ -121,18 +129,28 @@ node agentbell.cjs setup --source codex
 node agentbell.cjs setup --source claude --label "Docs"
 node agentbell.cjs setup --source gemini
 node agentbell.cjs setup --source antigravity
+node agentbell.cjs setup --source pi
+node agentbell.cjs setup --source trae
+node agentbell.cjs setup --source trae-cn
+node agentbell.cjs setup --source gemini-app
+node agentbell.cjs adapters
 node agentbell.cjs uninstall --source claude
 ```
 
+- **Pi** installs `~/.pi/agent/extensions/agentbell.js` (respects `PI_CODING_AGENT_DIR`). Review the extension and its local module before enabling it. Run `/reload` in Pi or restart after setup or removal.
+- **TRAE** uses `~/.trae/hooks.json`, **TRAE CN** uses `~/.trae-cn/hooks.json`. Enable global hooks in the corresponding IDE. Avoid importing duplicate Claude hooks.
+- **Gemini for Mac** uses a local switch in `~/.agentbell/gemini-desktop.json`. Only enable it if comfortable granting macOS Accessibility access to the process running AgentBell. This is a broad system permission. Review it manually in System Settings → Privacy & Security → Accessibility. AgentBell inspects window structure, roles and control IDs only. It never clicks a control or saves a desktop observation to disk. The row disappears when the stop button cannot be found. Disconnect in **接入与诊断** and manage the system permission separately.
+- **Other agents** can use a [generic hook](docs/adapters.md) without changing the engine. Try `node hook.cjs --adapter example --config` to see the host command.
+
 Setup and uninstall preview changes. To confirm, repeat the same command with `--apply HASH` using the digest from the preview. A changed configuration requires a fresh preview. Replace `--label NAME` with `--project` to show the working directory's last component. The default stays anonymous. Use `--json` for structured results.
 
-User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`), `~/.gemini/settings.json` for Gemini CLI and `~/.gemini/config/hooks.json` for Antigravity. Antigravity IDE, App and CLI share the named `agentbell` entry. A name collision stops setup. Disabled hooks stay disabled. Each update backs up the existing file, checks for concurrent edits and replaces it atomically. Uninstall removes only matching owned groups. Review any edited or duplicated entries manually. After moving the checkout or Node executable, uninstall and set up again. For manual project-level integration, inspect `node hook.cjs --config --source codex` or substitute another source from the list above. Don't enable both manual and managed hooks for the same events.
+User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`), `~/.gemini/settings.json` for Gemini CLI and `~/.gemini/config/hooks.json` for Antigravity. Antigravity IDE, App and CLI share the named `agentbell` entry. A name collision stops setup. Disabled hooks stay disabled. Each update backs up the existing file, checks for concurrent edits and replaces it atomically. Uninstall removes only matching owned groups. Review any edited or duplicated entries manually. After moving the checkout or Node executable, uninstall and set up again. For manual project-level integration, inspect `node hook.cjs --config --source codex` or substitute another JSON hook source (except Pi and Gemini for Mac). Don't enable both manual and managed hooks for the same events.
 
 ## What the status means
 
 | Signal | Status and response |
 | --- | --- |
-| Claude Code permission or interaction notification, or Gemini CLI `ToolPermission` | Waiting for input. The top panel opens by default for new prompts. |
+| Explicit prompts from Claude Code, Gemini CLI, Pi, TRAE or a generic adapter | Waiting for input. The top panel opens by default for new prompts. |
 | Permission request alone, ambiguous result, or prompt older than two minutes | Needs verification. Automatic review may have handled it. No automatic alert. |
 | Explicit tool or turn failure | Inspect the original session. A later successful tool can clear the tool failure. |
 | Explicit `Interrupt` or `turn_aborted` | Interrupted. Clears outstanding prompts for this turn without a badge or completion alert. |
@@ -144,17 +162,17 @@ With the top panel visible, the menu bar badge counts active sessions in the fir
 
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files cannot detect approvals.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
-- **Gemini CLI** — Gemini desktop is outside this integration. Gemini CLI 0.74.1 did not report an immediate resolution when we pressed Esc. If this happens, the alert drops to verification after two minutes. An associated result, a new turn or an end signal can clear the request. Use the dismiss action to silence it sooner.
+- **Gemini CLI** — Gemini CLI 0.74.1 did not report an immediate resolution when we pressed Esc. If this happens, the alert drops to verification after two minutes. An associated result, a new turn or an end signal can clear the request. Use the dismiss action to silence it sooner.
 - **Antigravity** — each conversation has its own row, including subagents. A model response can be followed by more work. A normal `Stop` with `fullyIdle: false` keeps the row running. Only the CLI can use terminal routes. We verified configuration loading in the CLI and tested event handling with synthetic inputs.
 - **Return routes** — a connected Orca terminal, an exact iTerm2 session GUID (macOS Automation permission may be required), or an experimental local Codex thread link after checking its transcript filename. Delivery of a URL does not guarantee selection. Missing, ambiguous or expired targets require manual lookup. No typing, approvals or task launches.
 
-The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected agents. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Except for `--current`, each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
+The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected hook sources. Gemini desktop activity stays in the native panel. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Except for `--current`, each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
 
 ## Privacy and development
 
-The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
+The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. Generic feeds include the public adapter slug. Antigravity can also include the surface and a subagent flag. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
 
-Under `~/.agentbell`, private target files hold session IDs for name lookups, hashed project directory identifiers, explicit Claude startup names when supplied, return identifiers and optional labels. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
+Under `~/.agentbell`, private target files hold session IDs for name lookups, hashed project directory identifiers, explicit Claude and Pi names when supplied, return identifiers and optional labels. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
 
 ```sh
 node --test test.cjs integration.test.cjs
@@ -162,4 +180,4 @@ node --test test.cjs integration.test.cjs
 ./AgentBell.command --timing-test
 ```
 
-To support another agent, add a source and event mapping in [adapters.cjs](adapters.cjs), register its settings location and parser allowlist, then test its consent, correlation and failure semantics. The shared [engine](engine.js) runs in Node, the browser and macOS JavaScript for Automation.
+To support another agent, start with the [adapter guide](docs/adapters.md). Hosts that need their own installation or return logic can use a built-in [adapter](adapters.cjs). The shared [engine](engine.js) runs in Node, the browser and macOS JavaScript for Automation.

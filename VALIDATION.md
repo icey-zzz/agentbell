@@ -1,4 +1,13 @@
-# v0.5 alpha · 验证记录
+# v0.6 alpha · 验证记录
+
+## 2026-12-20 · 多助手与通用 Hook
+
+- **真实 Pi CLI 1.10.0**　在临时 HOME、离线 RPC、没有模型凭据的环境中预览并安装扩展。用测试命令打开输入框并取消，实际收到 `SessionStart → InputPrompt → ElicitationResult → SessionEnd`，未在信号中发现测试提示正文。诊断能看到事件，卸载后扩展移除。未发起模型请求，重试、工具和中断使用模拟事件验证。
+- **本机只读检查**　Antigravity、Pi、TRAE 两个版本和 Gemini 桌面端均可生成接入预览，未改写宿主配置。未验证 TRAE 或 Antigravity 的真实任务流和切回应用。Gemini 的辅助功能权限检查返回未授权，无法验证真实生成按钮。实验性控件标识参考 [CodeIsland 的观察](https://github.com/wxtsky/CodeIsland/blob/main/Sources/CodeIsland/GeminiDesktopMonitor.swift)，宿主升级可能改变控件。
+- **自动化**　133 项 Node 测试通过。用临时目录测试 Hook 合并、恢复、拒绝同名文件和并发修改。模拟事件覆盖缺少调用编号、迟到提示、跨轮交互、执行上限、子任务和应用进程变化。通用适配器通过标准输入与 JSON 映射测试，`--check` 不创建数据目录。Gemini 仅读取模拟控件结构，未产生完成和授权通知。
+- **原生与网页**　macOS 原生自测通过。3 秒轮询下，一次模拟提醒在 3331 ms 后出现，收到解决信号后 2773 ms 撤回。网页在临时 jsdom 环境中验证列表展开、Pi、TRAE CN 和 Antigravity 详情与图标路径、筛选和新增提醒。浏览器限制了临时文件预览，未做浏览器视觉验收。
+
+## v0.5 alpha · 历史记录
 
 2026-12-18，macOS。此版本保留 alpha 标识。完成以下实测之前，不发布稳定版，也不对外宣称真实准确率。
 

@@ -22,7 +22,8 @@ function createIslandPanel(target,iconFor,statusButton) {
   const white=0xf6f6f9,gray=0xaaabb7,amber=0xffc567,dark=0x000000,fill=0x262629;
   const tones={
     claude:[0x4a2a21,0xff9366],codex:[0x233553,0xb0cbff],
-    gemini:[0x392859,0xcbaaff],antigravity:[0x164639,0x84e6c9]
+    gemini:[0x392859,0xcbaaff],antigravity:[0x164639,0x84e6c9],
+    pi:[0xf0edf8,0x252135],trae:[0x13382b,0x64eba2],generic:[0x29304b,0xc7d2ff]
   };
   const status={wait:amber,verify:0xe4ab70,busy:0x6ae0b9,failed:0xd3a2ff,interrupted:0x74d5f1,done:gray,unknown:gray};
   const buttons=new Map();
@@ -101,7 +102,7 @@ function createIslandPanel(target,iconFor,statusButton) {
   function line(y) { box(20,y,452,1,0,0x2c2c30); }
   function drawRow(r,y,v) {
     const provider=AgentBell.providers[r.source];
-    const [bg,fg]=tones[r.source];
+    const [bg,fg]=tones[r.source]||tones[provider.icon]||tones.generic;
     const slim=v.tab!=='todo'&&!v.detail;
     const size=slim?36:42;
     const top=y+(slim?12:16);
@@ -110,20 +111,22 @@ function createIslandPanel(target,iconFor,statusButton) {
     if(!picture(r.source,20+pad,top+pad,size-2*pad))
       label(provider.mark,20,top+(slim?4:6),size,slim?21:23,fg,0.2,center);
     const state=r.muted || (r.unread?(r.state==='done'?'已完成 · 未读':'异常 · 未读'):
-      r.state==='wait'?(r.input?'等待你回应':'等待工具授权'):BellMenu.names[r.state]);
+      r.state==='wait'?({ReviewPrompt:'等待审阅',BrowserPrompt:'等待浏览器',InputPrompt:'等待你回应'}[r.prompt]||(r.input?'等待你回应':'等待工具授权')):BellMenu.names[r.state]);
     const tone=r.muted?gray:r.unread && r.state==='done'?0x76baff:status[r.state];
     const quick=slim && r.closable;
     const title=label(r.name,76,top-1,slim?162:246,slim?14:16,white,0.32);
     if(r.short) title.toolTip=r.name;
     const sub=top+(slim?19:23);
-    const source=r.short ? provider.name+' · '+r.short : provider.name;
+    const agent=r.sourceName||provider.name;
+    const source=r.short ? agent+' · '+r.short : agent;
     const providerLabel=label(source+'  ·',76,sub,180,12,gray);
-    const offset=Math.ceil(providerLabel.fittingSize.width)+3;
-    label(state,76+offset,sub,122,12,tone,0.15);
+    providerLabel.toolTip=source;
+    const offset=Math.min(180,Math.ceil(providerLabel.fittingSize.width))+3;
+    label(state,76+offset,sub,slim?258-offset:122,12,tone,0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
     const linked=v.readOnly && r.route && !v.demo;
     label(ageText+(slim && linked?'  ›':''),slim?239:330,top+1,slim?92:140,12,gray,0,right);
-    const visit=v.demo?'模拟定位':r.route?'回到会话  ↗':v.readOnly?'查看进度':r.unread?'查看详情':'手动定位';
+    const visit=v.demo?'模拟定位':r.route==='app'?'切回应用  ↗':r.route?'回到会话  ↗':v.readOnly?'查看进度':r.unread?'查看详情':'手动定位';
     if(slim) {
       if(linked) button('progress','',18,top-3,316,44,r,null,white,12,'查看进度时间线');
       if(quick) {
@@ -132,7 +135,8 @@ function createIslandPanel(target,iconFor,statusButton) {
         button('file','',336,top,34,36,r,null,white,13,hint);
       }
       const go=button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
-      if(linked && !r.muted) go.toolTip='回到 '+({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route]+' · 点会话名查看进度';
+      if(r.route==='app') go.toolTip='只切回正在运行的应用，不切换会话';
+      else if(linked && !r.muted) go.toolTip='回到 '+({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route]+' · 点会话名查看进度';
     } else if(v.detail) {
       label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:
         r.state==='done'||r.state==='failed'?r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);

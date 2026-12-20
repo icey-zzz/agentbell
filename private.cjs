@@ -42,6 +42,7 @@ function readPrivate(p) {
 
 // Never remember a command, whole workspace path or arbitrary URL.
 function destination(input,source,env) {
+  if(['trae','trae-cn','generic','gemini-app'].includes(source)) return null;
   // Never route a desktop conversation to the terminal that launched the IDE.
   if (source==='antigravity' && !/(?:^|\/)antigravity-cli\/brain\//.test(input.transcriptPath||'')) return null;
   if (env.ORCA_TERMINAL_HANDLE || env.ORCA_PANE_KEY || env.ORCA_WORKSPACE_ID)

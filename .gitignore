@@ -12,3 +12,6 @@
 .gemini/settings.json
 .gemini/config/hooks.json
 .agents/hooks.json
+.trae/hooks.json
+.trae-cn/hooks.json
+.pi/agent/extensions/agentbell.js

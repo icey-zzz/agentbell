@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "fields": {
+    "session_id": "session.id",
+    "hook_event_name": "event",
+    "tool_use_id": "call.id",
+    "turn_id": "turn"
+  },
+  "events": {
+    "started": "UserPromptSubmit",
+    "approval.requested": "PermissionRequest",
+    "approval.shown": "PermissionPrompt",
+    "tool.finished": "PostToolUse",
+    "finished": "Stop",
+    "failed": "StopFailure"
+  }
+}

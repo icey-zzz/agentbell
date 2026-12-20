@@ -153,6 +153,8 @@ function run(argv) {
     try {
       const hosts=helper(['doctor']);
       if(first && hosts.some(h=>h.active)) return;
+      for(const h of hosts) if(h.source==='gemini-app' && h.active)
+        h.state=BellDesktop.probe(true).status;
       const summary=hosts.map(h=>AgentBell.providers[h.source].name+'   ·   '+
         (h.installed?'已检测到':'未检测到')+'   ·   '+h.state+
         (h.last?'\n最近采集于 '+new Date(h.last).toLocaleString():'')).join('\n\n');
@@ -165,16 +167,20 @@ function run(argv) {
       if(host.error) {dialog('无法读取配置','请检查 JSON 格式、目录和文件权限。');return;}
       const command=host.managed?'uninstall':'setup';
       const args=[command,'--source',host.source];
-      if(!host.managed) {
+      if(!host.managed && host.source!=='gemini-app') {
         const label=dialog('没有会话标题时显示什么？','默认显示宿主提供的标题或摘要。可在设置中关闭「显示会话标题」，只显示编号。项目名仅保存到本机定位记录。',['匿名编号','显示目录名','取消']);
         if(label===1) args.push('--project');
         else if(label!==0) return;
       }
       const plan=helper(args);
       if(!plan.changed) {dialog('无需更改',plan.summary);return;}
-      if(dialog('确认配置差异',plan.summary,['取消',host.managed?'卸载 AgentBell Hook':'开始接入'])!==1) return;
+      if(dialog('确认配置差异',plan.summary,['取消',host.managed?'断开接入':'开始接入'])!==1) return;
       helper([...args,'--apply',plan.token]);
-      dialog('设置已更新',host.managed?'已处理可匹配的 Hook。请核对手动编辑过的条目，并重新打开会话。':
+      desktopCheck=0;
+      dialog('设置已更新',host.source==='gemini-app'?(host.managed?'已停用桌面观察。':'只观察生成指示。请在系统设置 → 隐私与安全性 → 辅助功能中自行核对运行 AgentBell 的宿主，重启后检查接入与诊断。'):
+        host.source==='pi'?'请在 Pi 中运行 /reload 或重启 Pi。':
+        host.managed?'已处理可匹配的 Hook。请核对手动编辑过的条目，并重新打开会话。':
+        host.source.startsWith('trae')?'请在对应的 TRAE 中启用全局 Hook 后开启新会话。':
         '请重新打开会话，按宿主提示审核 Hook。Codex 和 Gemini CLI 可用 /hooks 检查，Antigravity IDE 请查看 Customizations → Hooks。收到首条事件后回到「接入与诊断」核对。');
       refresh();
     } catch {
@@ -184,6 +190,7 @@ function run(argv) {
   const artwork=new Map();
   function iconFor(name,size) {
     if(!Object.hasOwn(AgentBell.providers,name) && !['agentbell','left','right'].includes(name)) return null;
+    name=AgentBell.providers[name]?.icon||name;
     const key=name+size;
     if(!artwork.has(key)) {
       const icon=$.NSImage.alloc.initWithContentsOfFile(root+'/icons/'+name+'.png');
@@ -430,7 +437,11 @@ function run(argv) {
   function focusRow(row) {
     if(!row?.route || !row.binding || !row.routeKey || demo || testing) return;
     try {
-      if(helper(['focus',row.routeKey,'--expect='+row.binding]).opened) {
+      if(row.route==='app') {
+        // App focus does not mean that this particular result was seen.
+        const valid=row.source==='gemini-app'?desktopEnabled:helper(['targets','--bind'])[row.id]?.app===row.app;
+        if(valid && BellDesktop.activate(row)) return;
+      } else if(helper(['focus',row.routeKey,'--expect='+row.binding]).opened) {
         if(row.unread) markSeen(row);
         warning=row.route==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
         refresh();
@@ -479,7 +490,7 @@ function run(argv) {
     if (warning) entry(m,warning);
     function addSession(parent,r) {
       const provider=AgentBell.providers[r.source||'codex'];
-      const agent=provider.name;
+      const agent=r.sourceName||provider.name;
       const elapsed=BellMenu.age(r.ts,now);
       const label=[BellMenu.names[r.state],agent,r.short?r.name+' · '+r.short:r.name,elapsed].join('   ');
       const row=entry(parent,label);
@@ -487,8 +498,8 @@ function run(argv) {
       const sub = menu();
       entry(sub,r.reason);
       if(!demo) {
-        const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca'}[r.route];
-        if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
+        const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca',app:agent}[r.route];
+        if(route) entry(sub,(r.route==='app'?'切回应用 · ':'回到会话 · ')+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
         else entry(sub,'无法定位 · 请按来源和编号手动查找');
       }
       if(!demo && sheet.prefs.titles)
@@ -594,8 +605,26 @@ function run(argv) {
     }
     return {sessions,note:missed?missed+' 份日志进度不完整':''};
   }
-  // Waiting for a helper can pump AppKit's run loop. A nested poll would
-  // replace the snapshot before its just-arrived reminder is delivered.
+  let desktopCheck=0,desktopEnabled=false,geminiSince=0;
+  const desktopFile=ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/gemini-desktop.json';
+  function desktopFeed(now) {
+    if(testing || demo || !node || (logs.length && !peers)) return null;
+    if(!$.NSFileManager.defaultManager.fileExistsAtPath(desktopFile)) {
+      desktopEnabled=false;desktopCheck=0;geminiSince=0;
+      return null;
+    }
+    if(now>=desktopCheck || now<desktopCheck-12000) {
+      try {desktopEnabled=helper(['doctor','--source','gemini-app'])[0].active===true;}
+      catch {desktopEnabled=false;}
+      desktopCheck=now+12000;
+    }
+    const info=BellDesktop.probe(desktopEnabled);
+    if(!info.pid) {geminiSince=0;return null;}
+    if(!geminiSince) geminiSince=now;
+    return {id:'gemini-app:live',source:'gemini-app',name:'正在生成 · 应用级',
+      events:[{kind:'BackgroundWork',ts:now}],pid:info.pid};
+  }
+  // A nested poll while waiting for a helper could swallow a new reminder.
   let refreshing=false;
   function refresh() {
     if(refreshing) return;
@@ -629,6 +658,8 @@ function run(argv) {
       inbox = new AgentBell.Inbox();
     }
     if(!demo && (now-lastPruned>=60000 || now<lastPruned)) saveMarks(now);
+    const desktop=desktopFeed(now);
+    if(desktop) feed={...feed,sessions:feed.sessions.concat(desktop)};
     const list=demo?demoList:localList;
     current = BellMenu.snapshot(feed,now,inbox,Date.now(),{
       list,selected:!!logs.length && !recent,prefs:sheet.prefs,detail:sheet.detail
@@ -648,7 +679,7 @@ function run(argv) {
       BellMenu.nameLogs(visible.filter(r=>r.source==='codex'),logIds,titles,logAliases);
     } else readTitles=null;
     if(!demo && (signals || logKeys.size)) {
-      const rows=!signals?[]:rollouts?visible.filter(r=>!rollouts.has(r.id)):visible;
+      const rows=!signals?[]:visible.filter(r=>r.source!=='gemini-app' && !rollouts?.has(r.id));
       const titles=sheet.prefs.titles && rows.length>0;
       const logRows=visible.filter(r=>logKeys.has(r.id) && (!rollouts || rollouts.has(r.id)));
       const keys=logRows.map(r=>logKeys.get(r.id)).sort();
@@ -660,6 +691,15 @@ function run(argv) {
       }
       BellMenu.nameHooks(rows,routes,peers?logAliases:aliases,titles,seenTitles);
       for(const row of logRows) BellMenu.bindRoute(row,routes,logKeys.get(row.id));
+      if(!testing) for(const row of rows) BellDesktop.attach(row,routes[row.id]?.app);
+    }
+    if(desktop) {
+      const row=visible.find(r=>r.id===desktop.id);
+      if(row) {
+        row.ts=geminiSince;
+        row.reason='检测到生成控件，仅能切回 Gemini 应用。';
+        BellDesktop.attach(row,'gemini-app');
+      }
     }
     if(hasIsland()) {
       if(sheet.update(current,islandMode && (alerts||demo),Date.now())) {
@@ -845,9 +885,9 @@ function run(argv) {
     assert(BellMenu.snapshot(sampleFeed,at,new AgentBell.Inbox()).counts.done===1,'native turn key and newer hook');
     if(node) {
       const probe=helper(['doctor']);
-      assert(probe.length===Object.keys(AgentBell.providers).length && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
+      assert(probe.length===Object.keys(AgentBell.providers).length-1 && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
       const picker=hostPicker(probe);
-      assert(Number(picker.numberOfItems)===4,'all hosts listed');
+      assert(Number(picker.numberOfItems)===probe.length && probe.some(h=>h.source==='pi') && probe.some(h=>h.source==='trae-cn') && probe.some(h=>h.source==='gemini-app'),'all hosts listed');
       picker.selectItemAtIndex(3);
       assert(ObjC.unwrap(picker.titleOfSelectedItem)==='Antigravity','host selection');
     }

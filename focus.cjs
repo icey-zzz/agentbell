@@ -47,6 +47,10 @@ function list(showTitles=false,logs=[],bind=false) {
   for(const [id,row] of Object.entries(records)) {
     out[id]={label:validLabel(row.label)?row.label:'',type:row.target?.type||'',...titles.get(id)};
     if(bind && row.target) out[id].binding=binding(row.target);
+    // A verified application hint is never a session link.
+    if(bind && id.startsWith('antigravity:') && row.ref && 'antigravity:'+hash(row.ref.id)===id &&
+       ['antigravity','antigravity-ide'].includes(row.ref.app)) out[id].app=row.ref.app;
+    if(bind && /^trae(-cn)?:/.test(id)) out[id].app=id.split(':')[0];
   }
   for(const [id,log] of logTargets(logs)) {
     const target=logRoute(log,records);

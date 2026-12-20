@@ -13,6 +13,9 @@ function location(source) {
   if(source==='claude') return path.join(process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude'),'settings.json');
   if(source==='gemini') return path.join(home,'.gemini','settings.json');
   if(source==='antigravity') return path.join(home,'.gemini','config','hooks.json');
+  if(source==='trae' || source==='trae-cn') return path.join(home,'.'+source,'hooks.json');
+  if(source==='pi') return path.join(process.env.PI_CODING_AGENT_DIR||path.join(home,'.pi','agent'),'extensions','agentbell.js');
+  if(source==='gemini-app') return path.join(root,'gemini-desktop.json');
   throw Error('Unknown source');
 }
 function snapshot(p) {
@@ -26,6 +29,8 @@ const object=x=>x && typeof x==='object' && !Array.isArray(x);
 function parse(text,source) {
   const data=text===null ? {} : JSON.parse(text);
   if(!object(data)) throw Error('Invalid settings');
+  if(source.startsWith('trae') && Object.hasOwn(data,'version') && data.version!==1)
+    throw Error('Unsupported TRAE hooks version');
   if(source==='antigravity') {
     // Native format is a map of named definitions, with no outer "hooks" key.
     for(const definition of Object.values(data)) {
@@ -55,9 +60,41 @@ function handlers(events) {
 function manifest(source,p) {
   return path.join(root,'installed-'+source+'-'+digest(p).slice(0,16)+'.json');
 }
+// Pi owns a standalone extension. Gemini Desktop only has a local opt-in
+// flag. Never adopt a pre-existing file or remove an edited one.
+const standalone=source=>source==='pi'||source==='gemini-app';
+function inspectFile(source,p,raw,journal,meta) {
+  const active=!!meta && raw!==null && meta.content===digest(raw) &&
+    (source!=='gemini-app' || raw===JSON.stringify({version:1,observeGeneration:true})+'\n');
+  const manual=!active && (raw!==null || !!meta);
+  const pi=source==='pi';
+  const installed=pi?(process.env.PATH||'').split(':').some(dir=>dir && fs.existsSync(path.join(dir,'pi'))):
+    fs.existsSync('/Applications/Gemini.app');
+  const status=pi && active && readPrivate(path.join(root,'pi.json'));
+  const last=status?.ok && status.ts>=meta.installed?status.ts:0;
+  const state=manual?'同名文件或本地修改 · 请手动核对':!active?
+    (pi && !installed && fs.existsSync(path.dirname(path.dirname(p)))?'发现配置 · 未找到 pi 命令':'尚未接入'):
+    !pi?'已启用 · 在菜单栏检查辅助功能权限':last?'已收到宿主事件':
+    status && !status.ok?'采集异常':'已配置 · 请在 Pi 中 /reload';
+  return {source,p,raw,journal,meta,active,manual,installed,state,last,orca:false};
+}
+function planFile(info,action,options) {
+  const {p,source,raw,meta}=info;
+  if(info.manual) throw Error('Modified or unowned file');
+  const setup=action==='setup';
+  const output=setup?(source==='pi'?require('./pi.cjs').extension(options):
+    JSON.stringify({version:1,observeGeneration:true})+'\n'):null;
+  const changed=raw!==output;
+  const feature=source==='pi'?'Pi extension':'Gemini Desktop · 本机观察';
+  const command=source==='pi'?require.resolve('./pi.cjs'):undefined;
+  return {...info,action,changed,output,command,added:changed && setup?[feature]:[],
+    removed:changed && !setup?[feature]:[],token:digest([action,source,p,raw,meta,output])};
+}
 function inspect(source) {
-  const p=location(source), raw=snapshot(p), data=parse(raw,source);
+  const p=location(source), raw=snapshot(p);
   const journal=manifest(source,p), meta=readPrivate(journal);
+  if(standalone(source)) return inspectFile(source,p,raw,journal,meta);
+  const data=parse(raw,source);
   const ag=source==='antigravity';
   const existing=ag?data.agentbell||{}:data.hooks||{};
   const owned=meta?.hooks||{};
@@ -78,7 +115,8 @@ function inspect(source) {
     state=source==='codex'?'已配置 · 请在 /hooks 检查信任，等待事件':'已配置 · 等待新会话事件';
     if(status && status.ts>=meta.installed) state=status.ok?'已收到宿主事件':'采集异常 · 检查本地目录权限';
   }
-  const apps={codex:['ChatGPT','Codex'],claude:['Claude'],gemini:[],antigravity:['Antigravity','Antigravity IDE']};
+  const apps={codex:['ChatGPT','Codex'],claude:['Claude'],gemini:[],antigravity:['Antigravity','Antigravity IDE'],
+    trae:['Trae','TRAE'],'trae-cn':['Trae CN','TRAE CN']};
   const binary=source==='antigravity'?'agy':source;
   const installed=apps[source].some(a=>fs.existsSync('/Applications/'+a+'.app')) ||
     (process.env.PATH||'').split(':').some(d=>d && fs.existsSync(path.join(d,binary))) ||
@@ -104,6 +142,7 @@ function plan(source,action,options={}) {
   const info=inspect(source);
   const {p,raw,data,owned,meta,manual}=info;
   if(action!=='setup' && action!=='uninstall') throw Error('Unsupported operation');
+  if(standalone(source)) return planFile(info,action,options);
   if(action==='setup' && manual) throw Error('Existing manual configuration');
   const ag=source==='antigravity';
   const desired=action==='setup'?config(source,options)[ag?'agentbell':'hooks']:{};
@@ -137,6 +176,11 @@ function plan(source,action,options={}) {
     }
     if(Object.keys(hooks).length || (meta?.hadHooks??Object.hasOwn(data,'hooks'))) data.hooks=hooks;
     else delete data.hooks;
+    if(source.startsWith('trae')) {
+      if(action==='setup') data.version=1;
+      else if(meta?.addedVersion && digest(Object.fromEntries(Object.entries(data).filter(([k])=>k!=='version')))===meta.originalDigest)
+        delete data.version;
+    }
   }
   const forget=action==='uninstall' && !!meta && !removed.length;
   const changed=!!(added.length||removed.length||forget);
@@ -168,15 +212,18 @@ function apply(source,action,options,token) {
     if(!fs.lstatSync(dir).isDirectory()) throw Error('Unsafe directory');
     const backup=source+'-'+crypto.randomUUID()+'.bak';
     if(raw!==null) fs.writeFileSync(path.join(directory('backups'),backup),raw,{mode:0o600,flag:'wx'});
-    const old=parse(raw,source);
-    const next={installed:Date.now(),hooks:desired,hadHooks:meta?.hadHooks??Object.hasOwn(old,'hooks'),
+    const single=standalone(source);
+    const old=single?{}:parse(raw,source);
+    const next=single?{installed:Date.now(),content:digest(output)}:
+      {installed:Date.now(),hooks:desired,addedVersion:meta?.addedVersion??(source.startsWith('trae') && !Object.hasOwn(old,'version')),
+      hadHooks:meta?.hadHooks??Object.hasOwn(old,'hooks'),
       initialKeys:meta?.initialKeys??Object.keys(old.hooks||{}),
       original:meta?meta.original:(raw===null?null:backup),originalDigest:meta?.originalDigest??digest(old)};
     const guard=()=>{if(snapshot(p)!==raw) throw Error('Concurrent change');};
     guard();
     if(action==='setup') atomic(journal,JSON.stringify(next));
     try {
-      if(action==='uninstall' && !meta.original && !Object.keys(change.data).length) {
+      if(action==='uninstall' && (single || (!meta.original && !Object.keys(change.data).length))) {
         guard(); fs.unlinkSync(p);
       } else atomic(p,output,guard);
     } catch(error) {

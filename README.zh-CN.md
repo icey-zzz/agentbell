@@ -8,7 +8,7 @@
 
 ## 先用一分钟试试
 
-体验 v0.5 alpha 的顶部通知，请在 GitHub 的 **main** 分支选择 **Code → Download ZIP**，解压并保留完整目录。旧版 alpha.4 支持 Codex 和 Claude Code。演示不需要安装依赖或配置 API Key。
+体验 v0.6 alpha 的顶部通知，请在 GitHub 的 **main** 分支选择 **Code → Download ZIP**，解压并保留完整目录。旧版 alpha.4 支持 Codex 和 Claude Code。演示不需要安装依赖或配置 API Key。
 
 - **浏览器**　双击解压后的 [index.html](index.html)。先筛选「执行异常」，再点「模拟新提醒」和「查看会话」，看板会定位到新请求。
 - **Mac 顶部通知**　双击 [Demo.command](Demo.command)，或在解压后的目录里运行以下命令，保留启动终端。点面板上方的「⋯ → 退出 AgentBell」结束演示。
@@ -85,7 +85,11 @@ Mac 本机偏好只为已读和手动归档保存匿名会话键、状态和时�
 | Codex | 本地授权请求、工具活动、轮次和子任务 | 请求可能已被自动处理，会显示「待核实」 |
 | Claude Code | 工具和子任务、明确的授权与交互提示、执行失败 | 宿主有时会等用户停止键入后才发送提示 |
 | [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | 工具授权提示、工具结果、上下文压缩和轮次 | 仅支持命令行。按 Esc 后可能没有取消事件 |
-| [Antigravity](https://antigravity.google/docs/hooks/)（实验性） | 模型和工具进度、后台任务、明确错误和结束 | 宿主缺少专门的审批事件，IDE 暂需手动定位 |
+| [Antigravity](https://antigravity.google/docs/hooks/)（实验性） | 按可用线索区分 App、IDE 和 CLI，单列子任务，区分后台运行、达到上限和失败 | 缺少专门的审批事件，桌面端仅能切回应用 |
+| [Pi](https://docs.pi.dev/latest/extensions) · 1.10 | 会话名称、交互提问、工具、重试后的最终结果和中断 | 通过扩展接入，等 `agent_settled` 再判定本轮结果 |
+| [TRAE / TRAE CN](https://docs.trae.cn/ide_hook-configuration-reference?lang=zh) | 授权、提问、文档审阅、浏览器交互 | 国际版与国内版分开配置，部分提示缺少工具编号 |
+| Gemini 桌面端（实验性） | 发现停止生成按钮时，显示一条应用级运行状态 | 默认关闭，无会话名、历史、审批或完成提醒 |
+| [通用 Hook](docs/adapters.md) | 标准 JSON 或自定义字段映射 | 要求宿主支持只读事件，不定位窗口 |
 
 Orca 和 iTerm2 用于定位终端。Codex 桌面端的会话链接仍为实验性功能。网页只能定位到看板里的对应行。AgentBell 不会代你审批或向终端输入命令。
 
@@ -99,6 +103,8 @@ Orca 和 iTerm2 用于定位终端。Codex 桌面端的会话链接仍为实验�
 | Claude Code | 会话的自定义名称优先，其次是 Claude 自动生成的标题。读取同一 ID 的 `custom-title`、`ai-title` 记录，也支持 [SessionStart 提供的自定义标题](https://code.claude.com/docs/en/hooks#sessionstart)。 |
 | Gemini CLI | [本地会话结构](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingTypes.ts)提供 `summary` 时标注「摘要」。它可能和你看到的会话名不同。 |
 | Antigravity | 按 [Hook 的会话标识和来源目录](https://antigravity.google/docs/hooks/) 只读查询对应 App、IDE 或 CLI 已有的标题索引。依赖 macOS 自带的 SQLite 工具和宿主的索引格式，属于实验功能。 |
+
+Pi 读取宿主提供的显式会话名。TRAE 和通用 Hook 使用标签或短编号。Gemini 桌面端只显示应用级状态。
 
 日志只取有限片段，标题缺失、文件不可用或无法核对身份时会回退，不把第一条消息、命令或预览当成标题。网页只读取你选择的文件，不访问这些本地索引。共享屏幕前可以关闭「显示会话标题」隐藏标题、摘要和别名。该开关仅控制读取和显示，不会卸载 Hook。
 
@@ -118,8 +124,18 @@ node agentbell.cjs setup --source codex
 node agentbell.cjs setup --source claude --label "文档"
 node agentbell.cjs setup --source gemini
 node agentbell.cjs setup --source antigravity
+node agentbell.cjs setup --source pi
+node agentbell.cjs setup --source trae
+node agentbell.cjs setup --source trae-cn
+node agentbell.cjs setup --source gemini-app
+node agentbell.cjs adapters
 node agentbell.cjs uninstall --source claude
 ```
+
+- **Pi** 在 `~/.pi/agent/extensions/agentbell.js` 安装扩展，支持 `PI_CODING_AGENT_DIR`。请先检查扩展和引用的本地模块。接入或卸载后在 Pi 中执行 `/reload` 或重启。
+- **TRAE** 使用 `~/.trae/hooks.json`，**TRAE CN** 使用 `~/.trae-cn/hooks.json`。在对应 IDE 中启用全局 Hook，避免重复导入相同的 Claude Hook。
+- **Gemini 桌面端** 的本地开关位于 `~/.agentbell/gemini-desktop.json`。macOS 辅助功能权限范围较大，愿意授权才开启。在「系统设置 → 隐私与安全性 → 辅助功能」中手动核对运行 AgentBell 的宿主进程。只检查窗口结构、控件角色和标识，不读取聊天正文，不点击控件，检测结果仅在内存中保留。找不到停止按钮时隐藏该行。在「接入与诊断」断开后，系统权限需单独管理。
+- **其他助手** 可按[通用 Hook 接入指南](docs/adapters.md)贡献 JSON 映射。运行 `node hook.cjs --adapter example --config` 可预览接入命令。
 
 默认只预览。确认后在原命令末尾追加 `--apply HASH`，把 HASH 换成当次预览输出的摘要。配置有变化时需要重新预览。可把 `--label 名称` 换成 `--project` 显示目录末级名称。可加 `--json` 获取结构化结果。
 
@@ -127,13 +143,13 @@ Codex 和 Claude Code 默认写入 `~/.codex/hooks.json` 和 `~/.claude/settings
 
 每次更新已存在的文件前先备份，校验原内容再原子替换。配置损坏、文件为软链接或并发改动时停止。移动安装目录或 Node 后请重新接入。
 
-只想在单个项目中试用，可以运行 `node hook.cjs --config --source codex` 或把 `codex` 换成上面列出的其他来源，审阅后按各宿主规则手动合并。生成的命令包含本机绝对路径，请勿提交。避免同时启用手动和自动接入。
+只想在单个项目中试用，可以运行 `node hook.cjs --config --source codex` 或把 `codex` 换成其他使用 JSON Hook 的来源（不含 Pi 和 Gemini 桌面端），审阅后按各宿主规则手动合并。生成的命令包含本机绝对路径，请勿提交。避免同时启用手动和自动接入。
 
 ## 提醒规则
 
 | 状态 | 如何判断 |
 | --- | --- |
-| 等待处理 | Claude Code 发出权限或交互提示，或 Gemini CLI 发出 `ToolPermission`。本地模式默认展开顶部通知。 |
+| 等待处理 | Claude Code、Gemini CLI、Pi、TRAE 或通用适配器发出明确的交互提示。本地模式默认展开顶部通知。 |
 | 待核实 | 仅收到请求、同名调用难以对应或明确提示已过两分钟。保留待办，不主动弹窗。 |
 | 执行异常 | 收到工具失败或本轮失败。后续工具成功可能解除工具异常。 |
 | 执行中 | 最近有执行证据，或已知子任务仍在运行。 |
@@ -147,7 +163,7 @@ Codex 和 Claude Code 默认写入 `~/.codex/hooks.json` 和 `~/.claude/settings
 
 [Codex Hook](https://developers.openai.com/codex/hooks/) 目前可能在系统自动审批之前发出信号，[浏览器授权与部分交互式提问](https://github.com/openai/codex/issues/62039) 也可能没有对应事件。[Claude Code Hook](https://code.claude.com/docs/en/hooks) 会根据输入活动延后部分通知，普通空闲提示不会触发待办。
 
-在 Gemini CLI 0.74.1 上，按 Esc 取消授权时，我们没有立即收到处理结果。此时可以点「本次忽略」。提示超过两分钟会转为「待核实」，收到匹配的工具结果、新一轮开始或结束信号后会清除。Gemini 桌面应用不在本次接入范围内。
+在 Gemini CLI 0.74.1 上，按 Esc 取消授权时，我们没有立即收到处理结果。此时可以点「本次忽略」。提示超过两分钟会转为「待核实」，收到匹配的工具结果、新一轮开始或结束信号后会清除。
 
 Antigravity 按会话分别显示主任务和子任务。模型返回后仍可能继续调用工具。正常停止时若 `fullyIdle` 为 `false`，后台任务仍在运行。已验证 CLI 能加载配置，事件处理用模拟输入验证。只有能确认终端来源的 CLI 会话支持终端定位。
 
@@ -156,14 +172,15 @@ Antigravity 按会话分别显示主任务和子任务。模型返回后仍可�
 - **Orca** 优先使用明确的终端句柄，核对连接和目标后请求切换。终端尚未连接时可稍后重试。
 - **iTerm2** 按唯一标识选择已有窗口、标签页和会话。macOS 可能要求自动化权限。
 - **Codex 桌面端** 核对本机记录后发送实验性会话链接。宿主接收链接后仍需目视核对目标。
+- **切回应用** 在能够核对目标时将已运行的 Antigravity、TRAE 或 Gemini 桌面应用置前。无法选中特定对话，切回应用后不会自动标为已读。
 - **只读日志** 需要 Node.js。支持近期、当前和手选的本机原始日志。检查本机 Codex 会话目录中的唯一匹配，只从日志开头 128 KiB 内的首行核对会话标识和来源，不保存原文。优先使用有效终端记录，已确认的桌面主会话无需安装 Hook。点击时再次核对文件身份和目标。子任务、外部副本和无法核实的日志仅显示进度。
 - 无法定位、窗口被复用、多个会话共享终端或记录过期时，请通过来源、别名和编号手动查找。AgentBell 不猜测其他窗口，不发送按键或消息，不会重启任务。
 
 ## 网页与隐私
 
-网页中选 `~/.agentbell/signals.jsonl` 可看四个来源的状态，手选普通 Codex 日志仅显示进度。支持文件句柄的浏览器可轮询，其他浏览器只读快照。网页通知需手动启用，只能回到看板内的会话详情。建议只在一处开启通知。每次最多选 8 个文件，每个文件仅读取末尾 2 MiB。截断、缺失和乱序都可能造成判断偏差。
+网页中选 `~/.agentbell/signals.jsonl` 可看已接入的 Hook 信号，Gemini 桌面观察仅在原生面板显示，手选普通 Codex 日志仅显示进度。支持文件句柄的浏览器可轮询，其他浏览器只读快照。网页通知需手动启用，只能回到看板内的会话详情。建议只在一处开启通知。每次最多选 8 个文件，每个文件仅读取末尾 2 MiB。截断、缺失和乱序都可能造成判断偏差。
 
 - 本地运行，不调用模型，不启动网络服务，不上传数据。采集脚本在内存中接收宿主 JSON，只保留允许的字段。
-- v2 信号包含来源、时间、事件、可信程度和标识摘要。兼容 v1，旧版标签仍可能显示。标识摘要可以关联，整个文件应当保密。
-- 标题查询所需的会话 ID、项目目录标识摘要、Claude 启动时明确提供的自定义名称，以及回跳标识和可选的项目名存放在 `~/.agentbell/targets`，目录仅本人可访问，文件权限为 0600。会话关闭时删除对应记录，超过 24 小时失效，下次采集或菜单清理时删除。关闭程序期间不安排后台清理。
+- v2 信号包含来源、时间、事件、可信程度和标识摘要。通用 Hook 还包含公开的适配器名称，Antigravity 可包含客户端类型和子任务标记。兼容 v1，旧版标签仍可能显示。标识摘要可以关联，整个文件应当保密。
+- 标题查询所需的会话 ID、项目目录标识摘要、Claude 和 Pi 明确提供的自定义名称，以及回跳标识和可选的项目名存放在 `~/.agentbell/targets`，目录仅本人可访问，文件权限为 0600。会话关闭时删除对应记录，超过 24 小时失效，下次采集或菜单清理时删除。关闭程序期间不安排后台清理。
 - `~/.agentbell/backups` 包含原配置，可能含敏感设置。备份和匿名信号不会随卸载自动删除。确认不需要恢复后再清理。菜单与网页不共享临时备注、通知授权或窗口定位记录。

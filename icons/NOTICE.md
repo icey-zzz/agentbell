@@ -2,7 +2,7 @@
 
 The cat and bell are original AgentBell artwork. The PNG files for the three poses are rendered from `agentbell.svg` with the bell at −10°, 15° and −19° for `agentbell.png`, `left.png` and `right.png` respectively.
 
-The four provider PNGs are rendered from the color SVGs in [LobeHub Icons](https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg` version 1.107.0. The original names are `codex-color.svg`, `claude-color.svg`, `gemini-color.svg` and `antigravity-color.svg`. The marks identify their respective products. Their owners do not sponsor or endorse AgentBell.
+The provider PNGs are rendered from the SVGs in [LobeHub Icons](https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg` version 1.107.0. The original names are `codex-color.svg`, `claude-color.svg`, `gemini-color.svg`, `antigravity-color.svg`, `pi.svg` and `trae-color.svg`. The marks identify their respective products. Their owners do not sponsor or endorse AgentBell.
 
 MIT License
 

@@ -268,7 +268,7 @@ test('Cross-agent demo includes the seven states in product order',()=>{
   const menu=require('./menu-model.js');
   const rows=menu.snapshot(menu.example(0),menu.demoTime,new Inbox()).all;
   assert.deepEqual(rows.map(r=>r.state),['wait','verify','failed','busy','interrupted','done','unknown']);
-  assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(Object.keys(adapters)));
+  assert.deepEqual(new Set(rows.map(r=>r.source)),new Set(['claude','codex','gemini','antigravity','pi','trae-cn']));
 });
 test('Concurrent unprivileged return cannot dismiss an earlier same-tool permission',()=>{
   const events=[event('PreToolUse',-30,{tool:'a',call:'1'}),event('PermissionRequest',-25,{tool:'a'}),
@@ -1379,7 +1379,9 @@ test('Claude installs SessionStart but automatic compaction never resets a live 
 });
 
 test('The dashboard and native panel ship a local icon for each supported agent',()=>{
-  for(const name of [...Object.keys(adapters),'agentbell','left','right']) {
+  const {providers}=require('./engine.js');
+  for(const id of [...Object.keys(providers),'agentbell','left','right']) {
+    const name=providers[id]?.icon||id;
     const image=fs.readFileSync(path.join(__dirname,'icons',name+'.png'));
     assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     assert.ok(image.readUInt32BE(16)>=96);
@@ -1488,4 +1490,224 @@ test('The closed strip counts only running sessions across all pages and never s
   view.all.at(-1).state='done';
   assert.equal(strip().running,14);
   assert.equal(sheet.open,false);
+});
+
+for(const source of ['trae','trae-cn']) {
+  test(source+' preserves existing hooks, version and bytes, rejects stale apply',t=>{
+    const {dir,cli,change}=home(t),p=path.join(dir,'.'+source,'hooks.json');
+    const setup=['setup','--source',source],undo=['uninstall','--source',source];
+    fs.mkdirSync(path.dirname(p));
+    const other={matcher:'*',hooks:[{command:'orca-existing',type:'command'}]};
+    const original=JSON.stringify({version:1,hooks:{Stop:[other]},theme:'local'});
+    fs.writeFileSync(p,original);
+    const preview=cli(setup);
+    fs.appendFileSync(p,'\n');
+    cli([...setup,'--apply',preview.token],false);
+    change(setup);
+    const data=JSON.parse(fs.readFileSync(p,'utf8'));
+    assert.deepEqual(data.hooks.Stop[0],other);
+    assert.equal(data.version,1);
+    assert.equal(data.hooks.Stop.length,2);
+    assert.match(data.hooks.Notification[0].matcher,/browser_interaction/);
+    assert.equal(cli(setup).changed,false);
+    change(undo);
+    assert.equal(fs.readFileSync(p,'utf8'),original+'\n');
+    fs.writeFileSync(p,'{"version":2}');
+    cli(setup,false);
+    fs.unlinkSync(p);
+    change(setup);
+    change(undo);
+    assert.equal(fs.existsSync(p),false);
+  });
+  test(source+' filters notification types and payloads and clears only matching requests',t=>{
+    const {dir,run}=home(t);
+    const signal=(hook_event_name,notification_type,tool_use_id='a')=>{
+      const data={hook_event_name,session_id:'secret',notification_type,tool_use_id,
+        prompt:'secret',message:'secret',tool_result:'secret',tool_input:{password:'secret'}};
+      assert.equal(run('hook.cjs',['--source',source],JSON.stringify(data)),'');
+    };
+    signal('UserPromptSubmit');
+    signal('Notification','irrelevant');
+    for(const [name,id] of [['permission_prompt','a'],['ask_user_question','b'],['document_review','c'],['browser_interaction','d']])
+      signal('Notification',name,id);
+    const feed=fs.readFileSync(path.join(dir,'.agentbell/signals.jsonl'),'utf8');
+    assert.doesNotMatch(feed,/secret|password|tool_result/);
+    const events=[...parse(feed).groups.values()][0];
+    assert.deepEqual(events.map(e=>e.kind),['UserPromptSubmit','PermissionPrompt','InputPrompt','ReviewPrompt','BrowserPrompt']);
+    const end=id=>project({hook_event_name:'PostToolUse',tool_use_id:id,session_id:'secret'},Date.now(),source);
+    for(const [i,prompt] of ['PermissionPrompt','InputPrompt','ReviewPrompt','BrowserPrompt'].entries()){
+      const row=classify(events,Date.now());
+      assert.equal(row.state,'wait');
+      assert.equal(row.prompt,prompt);
+      assert.equal(row.pending.length,4-i);
+      events.push(end('abcd'[i]));
+    }
+    assert.equal(classify([...events,events[1]],Date.now()).state,'busy');
+    const noId={...events[1],call:''};
+    assert.equal(classify([noId,end('other')],Date.now()).state,'verify');
+    assert.equal(classify([events[1],end('other')],Date.now()).state,'wait');
+    assert.equal(classify([events[1],end('')],Date.now()).state,'verify');
+    const idle=project({hook_event_name:'Notification',notification_type:'idle_prompt',session_id:'secret'},Date.now(),source);
+    assert.equal(classify([...events,idle],Date.now()).state,'done');
+  });
+}
+
+test('Antigravity reports surface and child metadata without raw ancestry or premature completion',()=>{
+  const meta={transcriptPath:'/hidden/antigravity-ide/brain/same/log',rootConversationId:'private-root'};
+  const begin=ag('PreInvocation',meta);
+  const child=ag('Stop',{...meta,fullyIdle:false,terminationReason:'MAX_INVOCATIONS'});
+  const row=menuModel.snapshot(menuModel.decode([begin,child].map(x=>JSON.stringify(x)).join('\n')),base,new Inbox()).all[0];
+  assert.equal(row.state,'busy');
+  assert.equal(row.sourceName,'Antigravity IDE · 子任务');
+  assert.doesNotMatch(JSON.stringify(row),/private-root|hidden|same/);
+  assert.equal(ag('PreInvocation',{artifactDirectoryPath:'/antigravity/brain/abc'}).surface,'app');
+  assert.equal(ag('PreInvocation',{transcriptPath:'/antigravity-cli/brain/abc/log'}).surface,'cli');
+  for(const terminationReason of ['MAX_INVOCATIONS','MAX_TOKEN_BUDGET_EXCEEDED','MAX_FORCED_INVOCATIONS']) {
+    const result=state([begin,ag('Stop',{...meta,fullyIdle:true,terminationReason})]);
+    assert.equal(result.state,'failed');
+    assert.match(result.reason,/上限/);
+  }
+});
+
+test('Pi command dialogs work before and between turns without inventing activity or a second completion',()=>{
+  const check=(...names)=>classify(names.map((kind,i)=>({source:'pi',kind,ts:base+i})),base+100);
+  const opened=['SessionStart','InputPrompt'];
+  assert.equal(check(...opened).state,'wait');
+  assert.equal(check(...opened,'ElicitationResult').state,'unknown');
+  const stopped=['UserPromptSubmit','Stop'];
+  assert.equal(check(...stopped,'InputPrompt').state,'wait');
+  const restored=check(...stopped,'InputPrompt','ElicitationResult');
+  assert.equal(restored.state,'done');
+  assert.equal(restored.ts,base+1);
+  assert.equal(check(...stopped,'SessionEnd','InputPrompt').state,'done');
+});
+
+test('Pi listens for blocking UI prompts and final settlement, without ingesting text',()=>{
+  const handlers={},events=[];
+  const ctx={sessionManager:{getSessionId:()=> 'sensitive-id',getSessionName:()=> 'My project'}};
+  require('./pi.cjs').register({on:(name,fn)=>{handlers[name]=fn;}},{},(e,input)=>{
+    assert.equal(input.session_title,'My project');
+    assert.doesNotMatch(JSON.stringify([e,input]),/sensitive-answer|secret-prompt/);
+    events.push(e);
+  });
+  const send=(name,data={})=>handlers[name]({type:name,title:'secret-prompt',result:'sensitive-answer',...data},ctx);
+  send('session_start');
+  send('agent_start');
+  send('tool_execution_start',{toolCallId:'one',toolName:'read'});
+  assert.equal(handlers.agent_end,undefined);
+  send('ui_prompt_start');
+  assert.equal(classify(events,Date.now()).state,'wait');
+  send('ui_prompt_end');
+  assert.equal(classify(events,Date.now()).state,'busy');
+  send('tool_execution_end',{toolCallId:'one',isError:true});
+  assert.equal(classify(events,Date.now()).state,'failed');
+  send('agent_start');
+  send('turn_end',{message:{stopReason:'error',text:'secret-prompt'}});
+  send('agent_settled');
+  assert.equal(classify(events,Date.now()).state,'failed');
+  send('agent_start');
+  send('agent_settled',{aborted:true});
+  assert.equal(classify(events,Date.now()).state,'interrupted');
+  send('agent_start');
+  send('agent_settled');
+  send('session_shutdown');
+  assert.equal(classify(events,Date.now()).state,'done');
+  assert.doesNotMatch(JSON.stringify(events),/sensitive-id|My project/);
+});
+for(const [source,file] of [['pi','.pi/agent/extensions/agentbell.js'],['gemini-app','.agentbell/gemini-desktop.json']]){
+  test(source+' needs explicit preview, avoids adoption and preserves user edits',t=>{
+    const {dir,cli,change}=home(t),p=path.join(dir,file);
+    const setup=['setup','--source',source],undo=['uninstall','--source',source];
+    assert.equal(cli(['doctor','--source',source])[0].active,false);
+    const preview=cli(setup);
+    assert.equal(fs.existsSync(p),false);
+    fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});
+    fs.writeFileSync(p,'private edit');
+    cli([...setup,'--apply',preview.token],false);
+    cli(undo,false);
+    assert.equal(fs.readFileSync(p,'utf8'),'private edit');
+    fs.unlinkSync(p);
+    change(setup);
+    assert.equal(cli(setup).changed,false);
+    assert.equal(fs.statSync(p).mode & 0o077,0);
+    assert.equal(cli(['doctor','--source',source])[0].active,true);
+    const owned=fs.readFileSync(p,'utf8');
+    fs.appendFileSync(p,'edited');
+    cli(undo,false);
+    assert.equal(fs.readFileSync(p,'utf8'),owned+'edited');
+    fs.writeFileSync(p,owned);
+    change(undo);
+    assert.ok(!fs.existsSync(p));
+  });
+}
+test('Gemini Desktop reads only structural attributes and a known generation control',()=>{
+  const desktop=require('./desktop.js'),read=(item,key)=>{
+    assert.ok(['AXRole','AXIdentifier','AXChildren'].includes(key));
+    return item[key];
+  };
+  const stop={AXRole:'AXButton',AXIdentifier:'stop_button'};
+  const root=[{AXRole:'AXWindow',AXChildren:[{AXRole:'AXGroup',AXChildren:[stop]}]}];
+  assert.ok(desktop.generating(root,read));
+  assert.ok(!desktop.generating([{AXRole:'AXTextArea',AXChildren:[stop]}],read));
+  assert.ok(!desktop.generating([{AXRole:'AXButton',AXDescription:'Stop'}],read));
+  assert.deepEqual(desktop.probe(false,assert.fail),{status:''});
+  const app=()=>({processIdentifier:42});
+  assert.match(desktop.probe(true,app,()=>false,assert.fail).status,/辅助功能/);
+  assert.equal(desktop.probe(true,app,()=>true,()=>false).pid,undefined);
+  assert.equal(desktop.probe(true,app,()=>true,()=>true).pid,42);
+  assert.equal(parse(JSON.stringify({agentbell:2,source:'gemini-app',session:'abcdef012345',kind:'Stop',ts:base})).groups.size,0);
+});
+test('App-only activation refuses crossed hosts, changed processes and stale shutdown',()=>{
+  const desktop=require('./desktop.js');
+  for(const [source,key] of [['antigravity','antigravity-ide'],['antigravity','antigravity'],['trae-cn','trae-cn'],['trae','trae'],['gemini-app','gemini-app']]){
+    const row={id:source+':test',source,history:[{kind:'SessionStart'}]};
+    desktop.attach(row,'fake',assert.fail);
+    desktop.attach(row,source==='antigravity'?'gemini-app':'antigravity',assert.fail);
+    assert.equal(row.route,undefined);
+    const app=()=>({processIdentifier:42,activateWithOptions:()=>true});
+    desktop.attach(row,key,app);
+    assert.equal(row.route,'app');
+    assert.equal(desktop.activate(row,()=>({processIdentifier:13,activateWithOptions:assert.fail})),false);
+    assert.ok(desktop.activate(row,app));
+    const closed={source,history:[{kind:'SessionEnd'}]};
+    desktop.attach(closed,key,assert.fail);
+    assert.ok(!closed.route);
+  }
+});
+
+test('Generic hook isolates adapters and maps only allowlisted scalar metadata',t=>{
+  const {dir,run}=home(t);
+  const input={session_id:'secret-id',session:{id:'secret-id'},event:'approval.shown',
+    hook_event_name:'PermissionPrompt',call:{id:'sensitive'},source:'codex',prompt:'secret',
+    cwd:'/secret',command:'sensitive',adapter:'claude'};
+  for(const args of [['--adapter','example'],['--source','generic','--name','my-bot']])
+    assert.equal(run('hook.cjs',args,JSON.stringify(input)),'');
+  const file=path.join(dir,'.agentbell/signals.jsonl');
+  const before=fs.readFileSync(file,'utf8');
+  assert.doesNotMatch(before,/secret|sensitive|claude|codex/);
+  const view=menuModel.snapshot(menuModel.decode(before),Date.now(),new Inbox());
+  assert.equal(view.counts.wait,2);
+  assert.deepEqual(view.all.map(r=>r.sourceName).sort(),['Hook · example','Hook · my-bot']);
+  const event=JSON.parse(before.split('\n')[0]);
+  assert.equal(classify([{...event,kind:'PostToolUse'},event],Date.now()).state,'busy');
+  assert.notEqual(view.all[0].id,view.all[1].id);
+  run('hook.cjs',['--adapter','example'],JSON.stringify({...input,event:'unrecognized'}));
+  assert.equal(fs.readFileSync(file,'utf8'),before);
+  for(const args of [['--adapter','../bad'],['--adapter','constructor'],['--name','claude'],['--source','generic']])
+    run('hook.cjs',args,'{}',false);
+  assert.doesNotMatch(run('hook.cjs',['--adapter','example','--config']),/secret-id/);
+  assert.equal(parse(JSON.stringify({...JSON.parse(before.split('\n')[0]),adapter:'unsafe<script>'})).groups.size,0);
+});
+
+test('Contributors can check each adapter without creating local data',t=>{
+  const {dir,cli,run}=home(t);
+  const items=cli(['adapters']);
+  assert.ok(items.some(r=>r.id==='example' && r.events.includes('approval.shown')));
+  const input={event:'started',session:{id:'secret'},prompt:'private'};
+  const args=['--adapter','example','--check'];
+  const result=run('hook.cjs',args,JSON.stringify(input));
+  assert.equal(JSON.parse(result).kind,'UserPromptSubmit');
+  assert.doesNotMatch(result,/secret|private/);
+  run('hook.cjs',args,'{"event":"started"}',false);
+  assert.equal(fs.existsSync(path.join(dir,'.agentbell')),false);
 });

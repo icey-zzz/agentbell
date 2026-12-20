@@ -35,4 +35,4 @@ if [ "$mode" = --current ]; then
   AGENTBELL_CURRENT_LOG=$("$node_bin" ./current.cjs)
   export AGENTBELL_CURRENT_LOG
 fi
-cat engine.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "$mode" "$node_bin" "$placement"
+cat engine.js desktop.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "$mode" "$node_bin" "$placement"

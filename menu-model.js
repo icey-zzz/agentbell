@@ -208,7 +208,7 @@ const BellMenu = ((engine, examples) => {
       // Avoid filling the menu with long-finished sessions. Keep every active one.
       if (!x.ts || now-x.ts>=day) continue;
       hasSignals=true;
-      const row={id,name,source,...x};
+      const row={id,name,source,sourceName:engine.sourceName(source||'codex',events.at(-1)),...x};
       // Selected logs are explicit inspections. In aggregate views filter
       // before the inbox, badges, menus, pagination and recap see the rows.
       if(options.list && !(options.selected && source==='codex') && !options.list.include(row,now,prefs)) {

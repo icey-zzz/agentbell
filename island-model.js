@@ -205,7 +205,7 @@ const BellIsland = ((engine) => {
       const reveal=!!detail || !this.automatic;
       const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
-        state:r.state,route:r.route,routeKey:r.routeKey,binding:r.binding,muted:r.muted,age:elapsed(r.ts,now),
+        state:r.state,sourceName:r.sourceName,prompt:r.prompt,route:r.route,routeKey:r.routeKey,binding:r.binding,muted:r.muted,age:elapsed(r.ts,now),
         unread:r.unread,closable:r.closable && !r.reminder && !r.muted,
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?

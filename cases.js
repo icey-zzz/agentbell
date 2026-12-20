@@ -30,8 +30,8 @@ scenarios.demo = () => [
   ['codex','接口联调','申请权限后还没有工具结果',7,['PostToolUse','Stop']],
   ['gemini','回归测试','工具执行失败',[['UserPromptSubmit',100],['PostToolUseFailure',20]],['PostToolUse','Stop']],
   ['antigravity','搜索排序','模型已返回，后台任务仍在执行',[['PreInvocation',68],['PostInvocation',32],['BackgroundWork',11]],['Stop']],
-  ['claude','接口文档','本轮已经结束',3,['UserPromptSubmit','Stop']],
-  ['codex','索引更新','长时间没有进度',4,['PostToolUse','Stop']],
+  ['pi','接口文档','本轮已经结束',[['UserPromptSubmit',60],['Stop',25]],['UserPromptSubmit','Stop']],
+  ['trae-cn','索引更新','长时间没有进度',4,['PostToolUse','Stop']],
   ['codex','数据迁移','本轮已中断',[['task_started',112],['item_completed',73],['turn_aborted',52]],['task_started','task_complete']]
 ].map(([source,name,topic,example,kinds],i)=>({
   id:String(i),source,name,topic,short:['c97e20','aa03f1','057ba3','5f12de','42d29e','ad72cf','e48d61'][i],
