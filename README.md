@@ -36,6 +36,14 @@ The initial read covers up to the last 16 MiB. Later polls read complete appende
 
 Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view suppresses approval alerts and switches windows only on an explicit return click. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
 
+## Open or find the cat from Finder
+
+On macOS with Node.js 22+, double-click [Install.command](Install.command) once. It creates `~/Applications/AgentBell.app` and leaves your login items and agent settings alone. Keep the checkout in place. Quit any earlier terminal instance before using the app.
+
+Double-click **AgentBell** for the read-only recent view. This view suppresses approval alerts. You can keep the icon in the Dock or make a Finder alias on the desktop. If the menu bar is crowded, open the launcher again to reveal the same panel on the next refresh (normally within three seconds). No terminal window is needed.
+
+Use **⋯ → 退出 AgentBell** to quit. Remove the launcher to uninstall it. Hooks are managed separately. If the checkout or Node executable moves, move the old launcher aside and run the installer again.
+
 ## Menu bar only
 
 Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens the same session panel just below the icon. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.

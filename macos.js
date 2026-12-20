@@ -222,6 +222,8 @@ function run(argv) {
   // A single delivery path per prompt. Hover timers run only while a transition is pending.
   // A separate preferences domain keeps presentation choices out of the osascript host.
   const defaults=testing ? null : $.NSUserDefaults.alloc.initWithSuiteName('app.agentbell.desktop');
+  const finderLaunch=!testing && ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('AGENTBELL_FINDER'))==='1';
+  let lastOpen='';
   let saved,marks;
   if(defaults) {
     try { saved=JSON.parse(ObjC.unwrap(defaults.stringForKey('island'))); } catch {}
@@ -353,6 +355,22 @@ function run(argv) {
     }
     refresh();
     showIsland(null,true);
+  }
+  // Finder launches run independently of a terminal. A second open should
+  // reveal the original panel, never toggle it closed or reset its source.
+  function revealFromFinder(request) {
+    if(!request || request===lastOpen) return;
+    lastOpen=request;
+    revealMenuOnly();
+    if(!sheet.open) showIsland(null,true);
+    else {
+      sheet.interact(Date.now());
+      paintIsland();
+      scheduleIsland();
+    }
+  }
+  function checkFinder() {
+    if(finderLaunch) revealFromFinder(ObjC.unwrap(defaults.stringForKey('openRequest')));
   }
   function showActions(sender) {
     // JXA bridges a JavaScript null as NSNull, which is not a menu item.
@@ -812,7 +830,7 @@ function run(argv) {
         ticks++;
         if (testing && testQuit) {
           actionsMenu.performActionForItemAtIndex(actionsMenu.indexOfItemWithTitle('退出 AgentBell'));
-        } else refresh();
+        } else {refresh();checkFinder();}
       }),
       'mouseEntered:':method(function(){hoverIsland(true);}),
       'mouseExited:':method(function(){hoverIsland(false);}),
@@ -947,6 +965,14 @@ function run(argv) {
     assert(island.panel.visible && !atTop() && !island.panel.keyWindow,'panel below menu without taking focus');
     pressCat();
     assert(!sheet.open && !island.panel.visible,'second click closes without a notch strip');
+    revealFromFinder('first');
+    assert(sheet.open && island.panel.visible,'Finder shows menu panel');
+    sheet.expand('all',Date.now());
+    revealFromFinder('again');
+    assert(sheet.open && sheet.tab==='all' && !islandMode,'Finder preserves an open list');
+    pressCat();
+    revealFromFinder('again');
+    assert(!sheet.open,'do not replay the same Finder request');
     click('设置…');
     press('alerts');
     assert(alerts && !islandMode,'enable system alerts without changing placement');
@@ -1208,6 +1234,7 @@ function run(argv) {
     timer = $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
       testing && !timing ? 0.1 : 3,target,'tick:',null,true);
     if (testing) return selfTest();
+    checkFinder();
     if(demo) showIsland('todo');
     if(!demo && !logs.length) onboarding(true);
     app.run;
