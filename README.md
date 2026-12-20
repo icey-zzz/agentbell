@@ -30,11 +30,11 @@ Expand the read-only list for the Codex session title and short ID. AgentBell ma
 
 Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row under **⋯ → 会话操作** for a temporary override. Clear it to restore the name. Codex stays unchanged.
 
-Open **全部 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
+In the menu bar or island, choose **回到会话 ↗** on the right to go directly to the matching session. Click its name or elapsed time for the local timeline, which also offers a return button. If no target can be verified, the action stays **查看进度**. The timeline shows the turn's start, latest progress and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
 The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the **⋯** menu.
 
-Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view does not send approval alerts or jump to terminals. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
+Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view suppresses approval alerts and switches windows only on an explicit return click. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
 
 ## Menu bar only
 
@@ -66,7 +66,9 @@ Choose **汇总近 24 小时** in either panel or run `./AgentBell.command --rec
 
 Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It reads at most the last 16 MiB of each on first load and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours. When both sources cover one thread, the panel compares turn identifiers and timestamps so stale progress does not mask a newer stop or permission request. Late signals can still be ambiguous when turn IDs are missing.
 
-This local view is read-only. To resume hook notifications and return actions, choose **⋯ → 返回本地信号**.
+This local view is read-only. You can explicitly return to verified sessions without entering commands or answering prompts. To resume hook notifications, choose **⋯ → 返回本地信号**.
+
+Returning from recent, current or selected Codex logs requires Node.js. AgentBell checks for a unique original file in the local sessions tree and verifies the first metadata record within the first 128 KiB. It retains no raw record. A matching terminal locator takes precedence. A verified Codex Desktop main thread needs no hook. The file identity and destination are checked again on click. Subagents, external copies and unverifiable logs keep the local timeline.
 
 ## Top panel and settings
 
@@ -140,7 +142,7 @@ A plain stop, a session closing, or inactivity alone cannot identify an interrup
 
 With the top panel visible, the menu bar badge counts active sessions in the first three categories. In menu-only mode it counts running sessions. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
 
-- **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
+- **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files cannot detect approvals.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
 - **Gemini CLI** — Gemini desktop is outside this integration. Gemini CLI 0.74.1 did not report an immediate resolution when we pressed Esc. If this happens, the alert drops to verification after two minutes. An associated result, a new turn or an end signal can clear the request. Use the dismiss action to silence it sooner.
 - **Antigravity** — each conversation has its own row, including subagents. A model response can be followed by more work. A normal `Stop` with `fullyIdle: false` keeps the row running. Only the CLI can use terminal routes. We verified configuration loading in the CLI and tested event handling with synthetic inputs.

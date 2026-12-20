@@ -3,6 +3,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {validLabel}=require('./engine.js');
+const {hash}=require('./adapters.cjs');
+const {logTargets}=require('./current.cjs');
 const {root,sweep,locator,keyPattern,transcript}=require('./private.cjs');
 
 function available() {
@@ -29,11 +31,26 @@ function available() {
   }
   return records;
 }
-function list(showTitles=false) {
+// Bind the rendered button to its exact destination, including the original
+// file identity for rollouts. A reused terminal must not become a desktop link.
+function logRoute(log,records) {
+  if(!log) return null;
+  const record=records[log.key];
+  if(record && !record.target) return null;
+  if(record?.target && record.target.type!=='codex') return record.target;
+  return log.desktop ? {type:'codex',id:log.id} : null;
+}
+const binding=(target,fileId='')=>hash(JSON.stringify([target.type,target.id,fileId]));
+function list(showTitles=false,logs=[],bind=false) {
   const out={},records=available();
   const titles=showTitles?require('./titles.cjs').titlesFor(records):new Map();
   for(const [id,row] of Object.entries(records)) {
     out[id]={label:validLabel(row.label)?row.label:'',type:row.target?.type||'',...titles.get(id)};
+    if(bind && row.target) out[id].binding=binding(row.target);
+  }
+  for(const [id,log] of logTargets(logs)) {
+    const target=logRoute(log,records);
+    if(target) out[id]={type:target.type,binding:binding(target,log.fileId)};
   }
   return out;
 }
@@ -68,13 +85,18 @@ function invoke(program,args) {
   if(r.error || r.status!==0) throw Error('Target unavailable');
   return r.stdout.trim();
 }
-function focus(key,run=invoke) {
-  if(!keyPattern.test(key)) return false;
-  const t=available()[key]?.target;
-  if(!t) return false;
+function focus(key,run=invoke,expected='') {
+  const fromLog=/^log:[a-f0-9]{12}$/.test(key);
+  if(fromLog ? !expected : !keyPattern.test(key)) return false;
+  const records=available();
+  const log=fromLog && logTargets([key]).get(key);
+  const t=fromLog ? logRoute(log,records) : records[key]?.target;
+  if(!t || (expected && binding(t,log?.fileId)!==expected)) return false;
   if(t.type==='codex') {
-    const st=fs.lstatSync(transcript(t),{throwIfNoEntry:false});
-    if(!st?.isFile() || st.uid!==process.getuid()) return false;
+    if(!fromLog) {
+      const st=fs.lstatSync(transcript(t),{throwIfNoEntry:false});
+      if(!st?.isFile() || st.uid!==process.getuid() || st.nlink!==1) return false;
+    }
     run('/usr/bin/open',['-b','com.openai.codex','codex://threads/'+t.id]);
     return true; // URL delivery only. The desktop client doesn't acknowledge selection.
   }

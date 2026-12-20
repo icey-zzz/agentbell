@@ -121,15 +121,18 @@ function createIslandPanel(target,iconFor,statusButton) {
     const offset=Math.ceil(providerLabel.fittingSize.width)+3;
     label(state,76+offset,sub,122,12,tone,0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
-    label(ageText,slim?239:330,top+1,slim?92:140,12,gray,0,right);
-    const visit=v.readOnly?'查看进度':v.demo?'模拟定位':r.route?'回到会话  ↗':r.unread?'查看详情':'手动定位';
+    const linked=v.readOnly && r.route && !v.demo;
+    label(ageText+(slim && linked?'  ›':''),slim?239:330,top+1,slim?92:140,12,gray,0,right);
+    const visit=v.demo?'模拟定位':r.route?'回到会话  ↗':v.readOnly?'查看进度':r.unread?'查看详情':'手动定位';
     if(slim) {
+      if(linked) button('progress','',18,top-3,316,44,r,null,white,12,'查看进度时间线');
       if(quick) {
         const hint=r.unread?'标为已读并收起':'归档本次记录，不改变授权状态';
         glyph(r.unread?'checkmark.circle':'archivebox',344,top+8,18,18,gray,hint);
         button('file','',336,top,34,36,r,null,white,13,hint);
       }
-      button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
+      const go=button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
+      if(linked && !r.muted) go.toolTip='回到 '+({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route]+' · 点会话名查看进度';
     } else if(v.detail) {
       label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:
         r.state==='done'||r.state==='failed'?r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
@@ -143,9 +146,11 @@ function createIslandPanel(target,iconFor,statusButton) {
         });
       }
       button('back','返回列表',20,y+v.stride-29,108,26,r,fill,white,12);
+      if(linked) button('visit',visit,344,y+v.stride-29,128,26,r,fill,white,12);
       if(v.demo && r.state==='wait') button('finish','模拟已处理',336,y+87,136,26,r,white,dark,12);
     } else {
       button('visit',visit,20,y+72,178,34,r,white,dark);
+      if(linked) button('progress','查看进度',208,y+72,164,34,r);
       if(!v.readOnly) {
         button('snooze','1 分钟后提醒',208,y+72,164,34,r);
         button('dismiss','本次忽略',382,y+72,90,34,r,null,gray);

@@ -90,6 +90,14 @@ const BellMenu = ((engine, examples) => {
     }
   }
 
+  // The progress reader's ID may be a display label, never a focus key.
+  function bindRoute(row,targets,key) {
+    const target=key && targets[key];
+    row.route=row.history.at(-1)?.kind==='SessionEnd' ? '' : target?.type||'';
+    row.routeKey=row.route ? key : '';
+    row.binding=row.route ? target.binding||'' : '';
+  }
+
   // SessionEnd removes the private locator. Keep only a title already shown
   // in this view, never a terminal handle, ID for navigation or raw path.
   function nameHooks(rows,targets,aliases,show,seen=new Map()) {
@@ -97,7 +105,7 @@ const BellMenu = ((engine, examples) => {
     for(const key of seen.keys()) if(!show || !visible.has(key)) seen.delete(key);
     for(const row of rows) {
       const target=targets[row.id];
-      row.route=target?.type||'';
+      bindRoute(row,targets,row.id);
       delete row.short;
       const short=row.id.split(':').pop().slice(0,8);
       if(!show) {
@@ -106,7 +114,6 @@ const BellMenu = ((engine, examples) => {
       }
       const title=cleanTitle(target?.title);
       const ended=row.history.at(-1)?.kind==='SessionEnd';
-      if(ended) row.route='';
       if(title) seen.set(row.id,target.summary?'摘要 · '+title:title);
       else if(!ended) seen.delete(row.id);
       const name=aliases.get(row.id) || seen.get(row.id) || target?.label;
@@ -227,7 +234,7 @@ const BellMenu = ((engine, examples) => {
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }
-  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,withPeers,combineLogs,badge,snapshot,example,demoTime,demoButtons};
+  return {names,symbols,age,decode,followTurn,logThread,cleanTitle,threadTitles,nameLogs,nameHooks,bindRoute,withPeers,combineLogs,badge,snapshot,example,demoTime,demoButtons};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'),
    typeof module==='undefined' ? scenarios : require('./cases.js'));
 if (typeof module!=='undefined') module.exports=BellMenu;

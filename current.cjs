@@ -6,7 +6,7 @@ const {transcript}=require('./private.cjs');
 const {hash}=require('./adapters.cjs');
 const {day}=require('./engine.js');
 
-// Only inspect filenames. Never fall back to the newest or most recently modified thread.
+// Discovery only inspects filenames. Never fall back to the newest thread.
 function walk(env,select,accept) {
   const root=path.join(env.CODEX_HOME||path.join(os.homedir(),'.codex'),'sessions');
   if(!fs.lstatSync(root,{throwIfNoEntry:false})?.isDirectory()) return;
@@ -36,7 +36,7 @@ function locate(env=process.env) {
   return hits[0];
 }
 
-// Only the explicit recent view uses discovery. Reuse the hook identity so a
+// Reuse the hook identity for discovery and click-time validation so a
 // thread with both a rollout and hook signals gets one card and one count.
 function recent(env=process.env,now=Date.now()) {
   const unique=new Map();
@@ -48,6 +48,41 @@ function recent(env=process.env,now=Date.now()) {
   return [...unique.values()].filter(Boolean);
 }
 
+// An imported file, a child agent and a CLI without a terminal locator do
+// not identify a desktop window. Only inspect the first metadata record of
+// explicitly requested, uniquely matched local files. Never return its text.
+function logTargets(keys,env=process.env,now=Date.now()) {
+  const requested=new Set(keys.filter(k=>/^log:[a-f0-9]{12}$/.test(k)));
+  const found=new Map();
+  if(!requested.size) return found;
+  for(const {file,key} of recent(env,now)) {
+    const name='log:'+hash(file);
+    if(!requested.has(name)) continue;
+    if(found.has(name)) {found.set(name,null);continue;}
+    found.set(name,null);
+    let fd;
+    try {
+      fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+      const st=fs.fstatSync(fd);
+      if(!st.isFile() || st.uid!==process.getuid() || st.nlink!==1 ||
+         st.mtimeMs>now+30000 || now-st.mtimeMs>=day) continue;
+      const buf=Buffer.alloc(Math.min(st.size,128*1024));
+      const bytes=fs.readSync(fd,buf,0,buf.length,0);
+      const end=buf.subarray(0,bytes).indexOf(10);
+      if(end<0) continue;
+      const {type,payload:p}=JSON.parse(buf.toString('utf8',0,end));
+      const id=p?.id;
+      if(type!=='session_meta' || 'codex:'+hash(id)!==key ||
+         transcript({id,name:path.basename(file)},env)!==file ||
+         typeof p.source!=='string' || p.agent_role || p.agent_nickname) continue;
+      const desktop=p.originator==='Codex Desktop' && p.source==='vscode';
+      found.set(name,{key,id,desktop,fileId:st.dev+'-'+st.ino});
+    } catch { /* The file may be rotating or only partially written. */ }
+    finally {if(fd!==undefined) fs.closeSync(fd);}
+  }
+  return found;
+}
+
 if(require.main===module) {
   try { process.stdout.write(locate()); }
   catch {
@@ -55,4 +90,4 @@ if(require.main===module) {
     process.exitCode=1;
   }
 }
-module.exports={locate,recent};
+module.exports={locate,recent,logTargets};

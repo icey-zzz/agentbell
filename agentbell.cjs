@@ -13,12 +13,13 @@ function main(args) {
     return;
   }
   if(action==='targets') {
-    const list=require('./focus.cjs').list(args.includes('--titles'));
+    const list=require('./focus.cjs').list(args.includes('--titles'),
+      args.filter(k=>k.startsWith('log:')),args.includes('--bind'));
     report(list,JSON.stringify(list));
     return;
   }
   if(action==='focus') {
-    const opened=require('./focus.cjs').focus(args[0]);
+    const opened=require('./focus.cjs').focus(args[0],undefined,args.find(k=>k.startsWith('--expect='))?.slice(9));
     report({opened},opened?'已请求定位，请核对会话。':'目标不可用，请手动定位。');
     return;
   }

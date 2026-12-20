@@ -199,6 +199,61 @@ test('Codex checks matching local transcript before opening a fixed URL',t=>{
     "store.sweep(Date.now()+store.day+1);assert.equal(fs.existsSync(file),false);"
   ].join('\n'));
 });
+function isolatedLogFocus(t,script) {
+  return isolatedFocus(t,[
+    "const {hash}=require('./adapters.cjs');",
+    "const name='rollout-2026-01-01T00-00-00-'+id+'.jsonl',file=store.transcript({id,name});",
+    "fs.mkdirSync(require('node:path').dirname(file),{recursive:true});",
+    "const key='log:'+hash(file), route=()=>list(false,[key],true)[key];",
+    "const meta=(extra={})=>JSON.stringify({type:'session_meta',payload:{id,source:'vscode',originator:'Codex Desktop',...extra}})+'\\n';",
+    "fs.writeFileSync(file,meta());",
+    script
+  ].join('\n'));
+}
+test('A verified desktop log opens only the corresponding Codex thread without a hook',t=>{
+  isolatedLogFocus(t,[
+    "const target=route();assert.equal(target.type,'codex');assert.ok(target.binding);",
+    "assert.ok(!JSON.stringify(target).includes(id));assert.equal(list()[key],undefined);",
+    "assert.equal(focus(key,assert.fail),false);assert.equal(focus(key,assert.fail,'wrong'),false);",
+    "fs.appendFileSync(file,'untrusted progress');",
+    "assert.ok(focus(key,(cmd,args)=>{assert.equal(cmd,'/usr/bin/open');assert.deepEqual(args,['-b','com.openai.codex','codex://threads/'+id])},target.binding));",
+    "fs.renameSync(file,file+'.old');fs.writeFileSync(file,meta());",
+    "assert.equal(focus(key,assert.fail,target.binding),false);"
+  ].join('\n'));
+});
+test('Subagents, imported logs, mismatched metadata and CLI logs without a locator stay local',t=>{
+  isolatedLogFocus(t,[
+    "const stamp=route().binding;",
+    "for(const line of [meta({source:{subagent:{}}}),meta({agent_role:'worker'}),meta({source:'cli'}),meta({originator:'extension'}),meta({id:'other'}),meta().trim(),'{',meta({extra:'x'.repeat(140000)})]){",
+    "  fs.writeFileSync(file,line);assert.equal(route(),undefined);assert.equal(focus(key,assert.fail,stamp),false);",
+    "}",
+    "fs.writeFileSync(file,meta());const copy=store.root+'-import.jsonl';fs.copyFileSync(file,copy);",
+    "const foreign='log:'+hash(copy);assert.equal(list(false,[foreign])[foreign],undefined);",
+    "assert.equal(focus(foreign,assert.fail,stamp),false);"
+  ].join('\n'));
+});
+test('Click rechecks log uniqueness, age, links and deletion',t=>{
+  isolatedLogFocus(t,[
+    "const stamp=route().binding,other=file.replace('T00','T01');",
+    "fs.copyFileSync(file,other);assert.equal(focus(key,assert.fail,stamp),false);",
+    "fs.unlinkSync(other);fs.utimesSync(file,new Date(1),new Date(1));assert.equal(focus(key,assert.fail,stamp),false);",
+    "fs.renameSync(file,other);fs.symlinkSync(other,file);assert.equal(focus(key,assert.fail,stamp),false);",
+    "fs.unlinkSync(file);assert.equal(focus(key,assert.fail,stamp),false);"
+  ].join('\n'));
+});
+test('Read-only terminal routes follow the matching hook and reject a rebound handle',t=>{
+  isolatedLogFocus(t,[
+    "fs.writeFileSync(file,meta({source:'cli',originator:'codex_cli_rs'}));",
+    "const hook=add('codex',{ORCA_TERMINAL_HANDLE:'term_first'});",
+    "const log=route(),peer=list(false,[],true)[hook];assert.equal(log.type,'orca');",
+    "let calls=[];const run=(cmd,args)=>{calls.push(args[1]);return JSON.stringify({terminal:{handle:'term_first',connected:true},focus:{handle:'term_first'}})};",
+    "assert.ok(focus(key,run,log.binding));assert.deepEqual(calls,['show','switch']);",
+    "add('codex',{ORCA_TERMINAL_HANDLE:'term_second'});",
+    "assert.equal(focus(key,assert.fail,log.binding),false);assert.equal(focus(hook,assert.fail,peer.binding),false);",
+    "add('claude',{ORCA_TERMINAL_HANDLE:'term_second'});assert.equal(route(),undefined);"
+  ].join('\n'));
+});
+
 test('Orca focus checks handle and connection and never falls through to another host',t=>{
   isolatedFocus(t,[
     "const key=add('codex',{ORCA_TERMINAL_HANDLE:'term_test',ITERM_SESSION_ID:id});",
@@ -846,6 +901,27 @@ test('All sessions and a fresh prompt beyond page one stay reachable on a short 
   const after=update(1500).layout;
   assert.equal(after.page,0);
   assert.equal(after.pages,1);
+});
+
+test('Read-only jump stays tied to the button shown, with separate local progress',()=>{
+  const key='log:012345abcdef';
+  const row={id:'日志 1',state:'busy',ts:1,history:[]};
+  const targets={[key]:{type:'codex',binding:'first'}};
+  menuModel.bindRoute(row,{},key);
+  const plain={...row,token:island.token(row)};
+  menuModel.bindRoute(row,targets,key);
+  assert.equal(island.accepts(plain,row,'visit',true),false);
+  const linked={...row,token:island.token(row)};
+  row.ts++;
+  assert.ok(island.accepts(linked,row,'visit',true));
+  assert.equal(island.accepts(linked,row,'file',true),false);
+  row.binding='new';
+  assert.equal(island.accepts(linked,row,'visit',true),false);
+  assert.ok(island.accepts(linked,row,'progress',true));
+  row.history.push({kind:'SessionEnd'});
+  menuModel.bindRoute(row,targets,key);
+  assert.equal(row.route,'');
+  assert.equal(island.accepts(linked,row,'visit',true),false);
 });
 
 test('Current Codex uses its exact ID, never a recent, ambiguous or linked file',t=>{

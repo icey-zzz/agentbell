@@ -5,7 +5,17 @@ const BellIsland = ((engine) => {
   // Explicitly selected logs stay visible even when their turn has ended.
   const defaultTab = view => view.readOnly && !view.recent ? 'all' : 'active';
   // A stale button must never affect a newer request in the same session.
-  const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route,row.reminder]);
+  const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route,row.reminder,row.routeKey,row.binding]);
+  // A live turn can advance while the pointer is down. Never upgrade a
+  // progress-only click to a jump or follow a replacement target.
+  function accepts(row,latest,action,readOnly) {
+    if(!latest || row.id!==latest.id) return false;
+    if(row.token===token(latest)) return true;
+    if(!readOnly || row.unread || latest.unread) return false;
+    if(action==='progress') return true;
+    return action==='visit' && row.route===latest.route && row.binding===latest.binding &&
+      row.routeKey===latest.routeKey;
+  }
   const safeName = (row,demo,all) => demo ? row.name.split(' · ')[0] :
     all ? row.name : '会话 · '+row.id.split(':').pop().slice(0,8);
   function elapsed(ts,now) {
@@ -195,7 +205,7 @@ const BellIsland = ((engine) => {
       const reveal=!!detail || !this.automatic;
       const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
-        state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
+        state:r.state,route:r.route,routeKey:r.routeKey,binding:r.binding,muted:r.muted,age:elapsed(r.ts,now),
         unread:r.unread,closable:r.closable && !r.reminder && !r.muted,
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?
@@ -209,6 +219,6 @@ const BellIsland = ((engine) => {
         rows,timeline,stride,page,pages,footer,height};
     }
   }
-  return {State,token,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays,recap};
+  return {State,token,accepts,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays,recap};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'));
 if(typeof module!=='undefined') module.exports=BellIsland;

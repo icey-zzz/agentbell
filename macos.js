@@ -100,7 +100,12 @@ function run(argv) {
   const codexHome=testing ? scratch+'-home' :
     ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('CODEX_HOME')) ||
     ObjC.unwrap($.NSHomeDirectory())+'/.codex';
-  const logIds=new Map(), logAliases=new Map();
+  const logIds=new Map(), logKeys=new Map(), logAliases=new Map();
+  function rememberLog(key,id,file) {
+    logIds.set(key,id);
+    const digest=turnKey(file);
+    if(digest) logKeys.set(key,'log:'+digest);
+  }
   let readTitles;
   let inbox = new AgentBell.Inbox(), demo = argv[1] === '--demo', step = 0;
   let alerts = !testing && !demo, warning = '', previous = '', timer, current, ticks = 0, simulatedAlerts = 0;
@@ -109,7 +114,7 @@ function run(argv) {
   // Pass arguments directly to Node. No shell evaluation or access to host settings in demo/self-test.
   const node=argv[2];
   function helper(args) {
-    if (!node || demo || (testing && !['doctor','recent'].includes(args[0]))) throw Error('Unavailable');
+    if (!node || demo || (testing && !['doctor','recent','targets'].includes(args[0]))) throw Error('Unavailable');
     const task=$.NSTask.alloc.init;
     task.launchPath=node;
     if(testing) task.environment=$({HOME:scratch+'-empty',CODEX_HOME:codexHome,PATH:'/usr/bin:/bin'});
@@ -383,15 +388,14 @@ function run(argv) {
     if(row) {
       // Re-read before a click, including changes that landed between polls.
       refresh();
-      const latest=current.all.find(r=>r.id===row.id);
-      // Read-only details stay bound to this log even if another progress record arrived.
-      const inspect=action==='visit' && current.readOnly && !row.unread && !latest?.unread;
-      if(!latest || (!inspect && row.token!==BellIsland.token(latest))) return;
+      const latest=current.all.find(r=>r.id===row.id) ||
+        (sheet.detail===row.id && current.inspected?.id===row.id && current.inspected);
+      if(!BellIsland.accepts(row,latest,action,current.readOnly)) return;
       if(action==='file' && latest.closable && !latest.muted && !latest.reminder) {
         markSeen(latest);
         refresh();
-      } else if(action==='visit') {
-        if(demo || !latest.route) {
+      } else if(action==='visit' || action==='progress') {
+        if(action==='progress' || demo || !latest.route) {
           sheet.detail=row.id;
           if(latest.unread) {markSeen(latest);refresh();}
         }
@@ -416,24 +420,27 @@ function run(argv) {
     paintIsland();
     scheduleIsland();
   }
-  let routes={}, routesFor, lastSweep=0, peers=false;
+  let routes={}, routesFor, routeScope='', lastSweep=0, peers=false;
   const aliases=new Map(), seenTitles=new Map();
   function requestFocus(sender) {
-    const key=ObjC.unwrap(sender.representedObject);
-    focusRow(current.all.find(r=>r.id===key));
+    const [key,binding]=JSON.parse(ObjC.unwrap(sender.representedObject));
+    refresh();
+    focusRow(current.all.find(r=>r.routeKey===key && r.binding===binding));
   }
   function focusRow(row) {
-    if(!row || demo || logs.length || testing) return;
-    const key=row.id;
+    if(!row?.route || !row.binding || !row.routeKey || demo || testing) return;
     try {
-      if(helper(['focus',key]).opened) {
+      if(helper(['focus',row.routeKey,'--expect='+row.binding]).opened) {
         if(row.unread) markSeen(row);
-        warning=routes[key]?.type==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
+        warning=row.route==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
         refresh();
         return;
       }
     } catch {}
-    dialog('无法安全定位','终端可能还没连接、已关闭或被复用。请稍后重试，或回到 '+AgentBell.providers[row.source].name+' 手动查看 '+row.name+'。');
+    routesFor=null;
+    lastSweep=0;
+    dialog('无法安全定位','会话可能已关闭或移动，或终端已被复用。请回到 '+AgentBell.providers[row.source].name+' 手动查看 '+row.name+'。');
+    refresh();
   }
   function rename(sender) {
     const key=ObjC.unwrap(sender.representedObject);
@@ -457,7 +464,7 @@ function run(argv) {
     const mode = demo ? '演示模式' : recent ? '近期会话 · 只读' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const badge = BellMenu.badge(view,islandMode,demo);
     const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,warning,view.summary,view.note,sheet.prefs.titles,
-      view.all.map(r=>[r.id,r.name,r.short,r.route,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
+      view.all.map(r=>[r.id,r.name,r.short,r.route,r.routeKey,r.binding,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
     const button = item.button;
@@ -479,9 +486,9 @@ function run(argv) {
       row.image=iconFor(r.source,17) || image(BellMenu.symbols[r.state],agent);
       const sub = menu();
       entry(sub,r.reason);
-      if(!demo && !logs.length) {
+      if(!demo) {
         const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca'}[r.route];
-        if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(r.id);
+        if(route) entry(sub,'回到会话 · '+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
         else entry(sub,'无法定位 · 请按来源和编号手动查找');
       }
       if(!demo && sheet.prefs.titles)
@@ -569,7 +576,8 @@ function run(argv) {
       if(next.size!==recentReaders.size || [...next].some(([k,r])=>recentReaders.get(k)!==r)) {
         readTitles=null;
         logIds.clear();
-        for(const [key,r] of next) logIds.set(key,r.id);
+        logKeys.clear();
+        for(const [key,r] of next) rememberLog(key,r.id,r.file);
       }
       recentReaders=next;
       scanAt=now+12000;
@@ -586,7 +594,15 @@ function run(argv) {
     }
     return {sessions,note:missed?missed+' 份日志进度不完整':''};
   }
+  // Waiting for a helper can pump AppKit's run loop. A nested poll would
+  // replace the snapshot before its just-arrived reminder is delivered.
+  let refreshing=false;
   function refresh() {
+    if(refreshing) return;
+    refreshing=true;
+    try {refreshView();} finally {refreshing=false;}
+  }
+  function refreshView() {
     const now = demo ? BellMenu.demoTime : Date.now();
     let feed,signals,rollouts;
     try {
@@ -631,16 +647,19 @@ function run(argv) {
       try { if(readTitles) titles=readTitles(); } catch { /* Optional metadata. Keep progress available. */ }
       BellMenu.nameLogs(visible.filter(r=>r.source==='codex'),logIds,titles,logAliases);
     } else readTitles=null;
-    if(signals && !testing) {
-      const rows=rollouts?visible.filter(r=>!rollouts.has(r.id)):visible;
+    if(!demo && (signals || logKeys.size)) {
+      const rows=!signals?[]:rollouts?visible.filter(r=>!rollouts.has(r.id)):visible;
       const titles=sheet.prefs.titles && rows.length>0;
-      if(node && (signals!==routesFor || now-lastSweep>=(titles?12000:60000) || now<lastSweep)) {
-        try {routes=helper(titles?['targets','--titles']:['targets']);}
+      const logRows=visible.filter(r=>logKeys.has(r.id) && (!rollouts || rollouts.has(r.id)));
+      const keys=logRows.map(r=>logKeys.get(r.id)).sort();
+      const scope=JSON.stringify([titles,keys]);
+      if(node && (scope!==routeScope || signals!==routesFor || now-lastSweep>=(titles || keys.length?12000:60000) || now<lastSweep)) {
+        try {routes=helper(['targets','--bind',...(titles?['--titles']:[]),...keys]);}
         catch {routes={};warning='定位信息不可用，请检查接入与诊断';}
-        routesFor=signals;lastSweep=now;
+        routesFor=signals;routeScope=scope;lastSweep=now;
       }
       BellMenu.nameHooks(rows,routes,peers?logAliases:aliases,titles,seenTitles);
-      if(peers) for(const row of rows) row.route='';
+      for(const row of logRows) BellMenu.bindRoute(row,routes,logKeys.get(row.id));
     }
     if(hasIsland()) {
       if(sheet.update(current,islandMode && (alerts||demo),Date.now())) {
@@ -670,11 +689,13 @@ function run(argv) {
     recentReaders.clear();
     scanAt=0;
     routesFor=null;
+    routeScope='';
     routes={};
     seenTitles.clear();
     following=!!currentPath && paths.length===1 && paths[0]===currentPath;
     readTitles=null;
     logIds.clear();
+    logKeys.clear();
     logAliases.clear();
     logs = recent ? [readRecent] : paths.map((file,i)=>{
       const filename = file.split('/').pop();
@@ -683,7 +704,7 @@ function run(argv) {
       const name=follow?'当前会话':'日志 '+(i+1);
       const key=name+(suffix?' · '+suffix[1]:'');
       const id=BellMenu.logThread(file,codexHome);
-      if(id) logIds.set(key,id);
+      if(id) rememberLog(key,id,file);
       return createReader(file,key,follow);
     });
     step = 0;
@@ -1110,6 +1131,29 @@ function run(argv) {
       assert(sheet.tab==='active' && find('visit') && !find('snooze') && !find('recent'),'read-only recent actions');
       pressCat();
       assert(!island.panel.visible,'close recent panel');
+      const dir=codexHome+'/sessions/2026/01/01';
+      const id='12345678-1234-4567-8901-123456789abc';
+      const file=dir+'/rollout-2026-01-01T00-00-00-'+id+'.jsonl';
+      const head=JSON.stringify({type:'session_meta',payload:{id,source:'vscode',originator:'Codex Desktop'}});
+      assert($.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir,true,$({}),null),'temporary sessions');
+      assert($(head+'\n'+log+'\n').writeToFileAtomicallyEncodingError(file,true,$.NSUTF8StringEncoding,null),'synthetic desktop metadata');
+      click('立即刷新');
+      pressCat();
+      const key='codex:'+turnKey(id);
+      assert(find('progress',key) && ObjC.unwrap(find('visit',key).title).includes('回到会话'),'direct return in recent menu');
+      press('progress',key);
+      assert(sheet.detail===key && find('visit',key) && find('back'),'timeline keeps its return action');
+      press('back');
+      press('visit',key);
+      assert(!sheet.open && !island.panel.visible,'return collapses menu without opening a real window in self-test');
+      click('显示灵动岛');
+      switchSource(false,[file]);
+      assert(find('visit') && find('progress') && !find('snooze'),'selected log has separate actions on island');
+      press('progress');
+      assert(sheet.detail && find('back') && find('visit'),'island timeline navigation');
+      press('back');
+      press('visit');
+      assert(!sheet.open,'return collapses island');
     }
     testQuit = true;
     app.run;
@@ -1131,6 +1175,9 @@ function run(argv) {
     if (timer) timer.invalidate;
     hideIsland();
     bar.removeStatusItem(item);
-    if (testing) $.NSFileManager.defaultManager.removeItemAtPathError(scratch,null);
+    if (testing) {
+      $.NSFileManager.defaultManager.removeItemAtPathError(scratch,null);
+      $.NSFileManager.defaultManager.removeItemAtPathError(codexHome,null);
+    }
   }
 }
