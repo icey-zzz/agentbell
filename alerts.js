@@ -78,12 +78,15 @@ function createAlerts(visit,redraw) {
 
   function update(list, now, source, loaded) {
     latest = list;
-    for (const row of list) row.muted=inbox.status(row,now);
-    const waiting = list.filter(r=>AgentBell.attention.includes(r.state) && !r.muted).length;
+    const added=source==='snapshot' || !loaded ? [] : inbox.update(list,now);
+    for (const row of list) {
+      row.muted=inbox.status(row,now);
+      row.reminder=inbox.hasReminder(row);
+    }
+    const waiting = list.filter(r=>AgentBell.attention.includes(r.state) && AgentBell.isActive(r,now)).length;
     document.title = (waiting && source!=='demo' ? '('+waiting+') ' : '')+'AgentBell · 本地会话看板';
     el('notify').hidden = source!=='live' || (!desktop && !list.some(r=>r.hook));
     if (source==='snapshot' || !loaded) return;
-    const added = inbox.update(list,now);
     for (const id of notifications.keys()) if (!inbox.unread.has(id)) close(id);
     showBanner();
     if (desktop && source==='live') for (const id of added) if (desktop) send(id);

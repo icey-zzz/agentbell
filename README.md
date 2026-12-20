@@ -30,7 +30,7 @@ Expand the read-only list for the Codex session title and short ID. AgentBell ma
 
 Before screen sharing, turn off **显示会话标题** in the gear menu to hide titles and aliases and stop reading the index. Use **设置会话别名…** on a row under **⋯ → 会话操作与历史** for a temporary override. Clear it to restore the name. Codex stays unchanged.
 
-Open **全部会话 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
+Open **全部 → 查看进度** to see the current turn's start, most recent progress signal and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
 The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the **⋯** menu.
 
@@ -38,26 +38,36 @@ Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **�
 
 ## Menu bar only
 
-Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens **全部会话** below the icon with the same cards, pending list, details and page controls as the top panel. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.
+Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens the same session panel just below the icon. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.
 
 You can also use **设置… → 常驻显示**. Your choice stays on this Mac and follows you across log selections. To try it for one launch, run `./AgentBell.command --current --menu` or `./AgentBell.command --demo --menu`. The flag alone leaves the saved preference intact.
+
+### See active work first
+
+When you open the menu bar or top panel, local hooks and recent sessions start on **活跃** (Active). Manually selected logs and `--current` still open on your selection.
+
+- **活跃** shows running sessions, unresolved requests, failures from the last 30 minutes and reminders that have come due. Muted sessions stay hidden. After two minutes without evidence, running sessions become unknown and leave this list until activity resumes. Unresolved requests remain visible for up to 24 hours, even after their status changes to verification.
+- **待处理** shows explicit prompts and due reminders. Automatic prompt cards still open here.
+- **全部** shows the last 24 hours for the current source, including finished, interrupted, unknown and muted sessions. Switching tabs leaves the underlying sessions untouched. Details stay open when the inspected task finishes.
+
+On the web dashboard, use **显示全部** or **只看活跃** to switch views. Status cards filter the entire list.
 
 ### See recent sessions
 
 Choose **汇总近 24 小时** in either panel or run `./AgentBell.command --recent --menu` (macOS, Node.js 22+). The current-thread and manual selection modes stay scoped to their logs until you switch.
 
-Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It reads at most the last 16 MiB of each on first load and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours.
+Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It reads at most the last 16 MiB of each on first load and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours. When both sources cover one thread, the panel compares turn identifiers and timestamps so stale progress does not mask a newer stop or permission request. Late signals can still be ambiguous when turn IDs are missing.
 
 This local view is read-only. To resume hook notifications and return actions, choose **⋯ → 返回本地信号**.
 
 ## Top panel and settings
 
 - The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
-- Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. **待处理** shows explicit prompts and reminders you requested. **全部会话** includes other states and muted sessions. Use the page buttons for longer lists.
+- Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. Use the page buttons for longer lists.
 - The green count includes only running sessions across all pages. The single-digit view uses 20 points on either side of the notch. Only the number side grows for extra digits. A gray zero means none are running. The separate menu bar badge still counts sessions requiring attention.
 - A new prompt opens the panel without taking keyboard focus. Use the gear on the expanded panel or **设置…** in the menu to change hover behavior, animation and auto-collapse after 3, 7 (default) or 15 seconds. Leaving the panel with the pointer collapses it sooner. Select **手动** to keep it open until you click the chevron. Settings stay open while you edit them. Resolved requests disappear on the next refresh. The default polling interval is three seconds.
 - For read-only Codex logs, **正常结束时展开** opens the list on a transition from running to completed. It defaults to off and skips historical completions.
-- **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部会话** to undo either choice. The original agent still handles the decision.
+- **回到会话** uses a verified route when available. **手动定位** shows a lookup hint. **1 分钟后提醒** schedules a local reminder if the request remains open. **本次忽略** silences it. Use **恢复提醒** under **全部** to undo either choice. The original agent still handles the decision.
 - Automatic hook cards show the provider, short ID, state and age. Open the list or details yourself to see names. The panel can be visible during screen sharing. With desktop alerts enabled, menu-only mode uses system banners and the top panel uses cards. Changing placement keeps muted alerts off. Demo changes are temporary.
 
 ![Local browser dashboard with synthetic sessions across four hosts](docs/dashboard.png)
@@ -91,7 +101,7 @@ Log reads are bounded. If matching metadata is missing, inaccessible or outside 
 1. Run `./AgentBell.command` with Node.js 22+ installed. Select **接入与诊断** (connections) and choose a host. The demo and manually selected Codex logs also work without Node.
 2. Choose numbering or project folder names as a fallback for missing titles. Review the file, command and events. Click **开始接入** to apply. Repeat for each host you want to monitor. Existing Orca hooks stay in place.
 3. Start a fresh session. Review the command and trust it in the host if required. For Codex and Gemini CLI, use `/hooks`. In Antigravity IDE, check **Customizations → Hooks**. A configured hook can still be awaiting trust. Check **接入与诊断** after submitting a task to verify recent delivery.
-4. Select a row to inspect its last six events. Use **回到会话** to request focus, **1 分钟后提醒** to snooze, or **本次忽略** to dismiss the current requests. None of these actions answers a prompt. Use **全部会话** for overflow beyond twelve rows.
+4. Select a row to inspect its last six events. Use **回到会话** to request focus, **1 分钟后提醒** to snooze, or **本次忽略** to dismiss the current requests. None of these actions answers a prompt. Use **全部** for overflow beyond twelve rows.
 
 ### CLI
 
@@ -120,7 +130,7 @@ User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
 
 A plain stop, a session closing, or inactivity alone cannot identify an interruption. The status does not imply who interrupted the turn. To try this in the browser demo, select **已中断** and click **模拟开始新一轮**.
 
-With the top panel visible, the menu bar badge counts unsilenced sessions in the first three categories. In menu-only mode it counts running sessions. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
+With the top panel visible, the menu bar badge counts active sessions in the first three categories. In menu-only mode it counts running sessions. Requests age out at 24 hours. Old requests on attach do not replay. Focus, sleep, throttling and OS permissions may affect delivery. Selected logs and demos never send system notifications. Switching back to hooks restores your notification preferences. Snooze, ignore and ad hoc aliases are local to the running view.
 
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files only show progress.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.

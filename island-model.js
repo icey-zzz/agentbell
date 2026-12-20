@@ -2,6 +2,8 @@
 // Platform independent. Read-only completion cards are opt-in, never permission requests.
 const BellIsland = (() => {
   const pending = r => !r.muted && (r.state==='wait' || !!r.reminder);
+  // Explicitly selected logs stay visible even when their turn has ended.
+  const defaultTab = view => view.readOnly && !view.recent ? 'all' : 'active';
   // A stale button must never affect a newer request in the same session.
   const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route]);
   const safeName = (row,demo,all) => demo ? row.name.split(' · ')[0] :
@@ -72,7 +74,7 @@ const BellIsland = (() => {
       this.settings=false;
       this.running=new Set();
       this.open=false;
-      this.tab='todo';
+      this.tab=this.home='active';
       this.page=0;
       this.detail='';
       this.due=0;
@@ -112,12 +114,14 @@ const BellIsland = (() => {
       if(!this.due || now<this.due) return;
       this.due=0;
       if(this.open) this.collapse();
-      else if(this.inside) this.expand(this.ready?'todo':'all',now);
+      else if(this.inside) this.expand(this.home,now);
     }
     update(view,allow,now) {
       const before=this.ready;
+      this.home=defaultTab(view);
       this.ready=view.all.some(pending);
-      if(this.detail && !view.all.some(r=>r.id===this.detail && (this.tab==='all'||pending(r)))) this.detail='';
+      // Keep the inspected session in place even if it just left Active.
+      if(this.detail && !view.all.some(r=>r.id===this.detail && (this.tab!=='todo'||pending(r)))) this.detail='';
       const finished=view.readOnly && this.prefs.finish && view.all.find(r=>
         this.running.has(r.id) && r.state==='done' && r.history.at(-1)?.kind==='task_complete');
       this.running=new Set(view.readOnly ? view.all.filter(r=>r.state==='busy').map(r=>r.id) : []);
@@ -145,12 +149,12 @@ const BellIsland = (() => {
         return {open:true,settings:true,demo,count:todo.length,height:113+43*rows};
       }
       if(!this.open) return {open:false,count:todo.length,running:view.all.filter(r=>r.state==='busy').length};
-      const all=this.tab==='all';
+      const compact=this.tab!=='todo';
       const detail=this.detail && view.all.find(r=>r.id===this.detail);
-      const list=detail?[detail]:all?view.all:todo;
+      const list=detail?[detail]:compact?view[this.tab]:todo;
       const timeline=detail && view.readOnly ? progressLines(detail,now) : [];
-      const stride=detail?116+(timeline.length?12+24*timeline.length:0):all?60:116;
-      const capacity=Math.max(1,Math.min(all?6:3,Math.floor((maxHeight-112)/stride)));
+      const stride=detail?116+(timeline.length?12+24*timeline.length:0):compact?60:116;
+      const capacity=Math.max(1,Math.min(compact?6:3,Math.floor((maxHeight-112)/stride)));
       const pages=Math.max(1,Math.ceil(list.length/capacity));
       if(this.focusId) {
         const i=list.findIndex(r=>r.id===this.focusId);
@@ -160,7 +164,7 @@ const BellIsland = (() => {
       // A single detail card has only one page. Keep the list page for Back.
       if(!detail) this.page=Math.max(0,Math.min(this.page,pages-1));
       const page=detail?0:this.page;
-      const reveal=all || !!detail || !this.automatic;
+      const reveal=compact || !!detail || !this.automatic;
       const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
@@ -171,10 +175,10 @@ const BellIsland = (() => {
       }));
       const footer=demo || pages>1;
       const height=54+(rows.length?stride*rows.length:88)+(footer?44:5);
-      return {open:this.open,all,detail:!!detail,demo,total:view.all.length,count:todo.length,
+      return {open:this.open,tab:this.tab,detail:!!detail,demo,total:view.all.length,active:view.active.length,count:todo.length,
         rows,timeline,stride,page,pages,footer,height};
     }
   }
-  return {State,token,pending,elapsed,safeName,geometry,menuGeometry,preferences,delays};
+  return {State,token,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays};
 })();
 if(typeof module!=='undefined') module.exports=BellIsland;

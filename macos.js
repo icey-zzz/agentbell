@@ -1,6 +1,25 @@
 // JavaScript for Automation entrypoint. AgentBell.command prepends the shared modules.
 ObjC.import('Cocoa');
 
+// Compare a rollout turn to the existing Hook pseudonym entirely in memory.
+// Never pass the original identifier in process arguments or write it to disk.
+let digestBound=false;
+function turnKey(value) {
+  try {
+    if(!digestBound) {
+      ObjC.bindFunction('CC_SHA256',['void *',['void *','unsigned int','void *']]);
+      digestBound=true;
+    }
+    const data=$(value).dataUsingEncoding($.NSUTF8StringEncoding);
+    const result=$.NSMutableData.dataWithLength(32);
+    $.CC_SHA256(data.bytes,data.length,result.mutableBytes);
+    const bytes=result.bytes;
+    let key='';
+    for(let i=0;i<6;i++) key+=bytes[i].toString(16).padStart(2,'0');
+    return key;
+  } catch {return '';}
+}
+
 function createReader(path, logName = '', follow = false, decodeIndex = null) {
   const fm = $.NSFileManager.defaultManager;
   const limit = (follow ? 16 : 2) * 1024 * 1024;
@@ -279,19 +298,19 @@ function run(argv) {
   }
   function showIsland(tab,manual=false) {
     if(!hasIsland() && !manual) return;
-    sheet.expand(tab || (sheet.ready?'todo':'all'),Date.now());
+    sheet.expand(tab || BellIsland.defaultTab(current),Date.now());
     paintIsland();
     scheduleIsland();
   }
   function statusClick() {
-    if(sheet.open && (!islandMode || (sheet.tab==='all' && !sheet.settings))) {
+    if(sheet.open && (!islandMode || (sheet.tab!=='todo' && !sheet.settings))) {
       sheet.collapse();
       paintIsland();
       scheduleIsland();
       return;
     }
     refresh();
-    showIsland('all',true);
+    showIsland(null,true);
   }
   function showActions(sender) {
     // JXA bridges a JavaScript null as NSNull, which is not a menu item.
@@ -325,7 +344,7 @@ function run(argv) {
     if(action==='advance') {advance();return;}
     if(action==='setup') {sheet.collapse();paintIsland();onboarding();return;}
     if(action==='expand') {showIsland();return;}
-    if(action==='all' || action==='todo') {showIsland(action);return;}
+    if(action==='active' || action==='all' || action==='todo') {showIsland(action);return;}
     if(action==='collapse') sheet.collapse();
     if(action==='back') sheet.detail='';
     if(action==='prev' || action==='next') sheet.page+=action==='next'?1:-1;
@@ -406,7 +425,7 @@ function run(argv) {
     button.image = iconFor('agentbell',20) || image(view.symbol,'AgentBell');
     button.imagePosition = $.NSImageLeft;
     button.title = badge.text ? '\u2009'+badge.text : '';
-    button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary+'\n点击查看全部会话';
+    button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary+'\n点击查看会话';
     button.accessibilityLabel = 'AgentBell · '+badge.label+' · '+mode;
     entry(m,'AgentBell   /   '+mode+(demo?'':' · 近 24 小时'));
     entry(m,view.summary);
@@ -592,7 +611,7 @@ function run(argv) {
   function showRecent() {
     if(!node || demo || recent) return;
     switchSource(false,[],true);
-    showIsland('all',true);
+    showIsland(null,true);
   }
   function switchSource(useDemo, paths = [],useRecent=false) {
     hideIsland();
@@ -749,6 +768,12 @@ function run(argv) {
       assert($(text).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary fixture');
     }
     assert(current.note.includes('等待接入'),'missing feed');
+    const sample={source:'codex',id:'codex:0123456789ab',name:'sample'};
+    const at=Date.now();
+    const sampleFeed=BellMenu.withPeers(
+      {sessions:[{...sample,events:[{kind:'task_started',ts:at-1000,turn:'sample-turn'}]}]},
+      {sessions:[{...sample,events:[{kind:'Stop',ts:at,turn:'78fdfc034299'}]}]},true);
+    assert(BellMenu.snapshot(sampleFeed,at,new AgentBell.Inbox()).counts.done===1,'native turn key and newer hook');
     if(node) {
       const probe=helper(['doctor']);
       assert(probe.length===Object.keys(AgentBell.providers).length && probe.every(p=>!p.active && !p.error),'native diagnostic bridge');
@@ -809,7 +834,7 @@ function run(argv) {
     const pressCat=()=>item.button.performClick(null);
     assert(!ObjC.unwrap(item.menu),'status item does not intercept the click');
     pressCat();
-    assert(sheet.open && sheet.tab==='all' && find('more') && find('setup'),'cat opens all sessions');
+    assert(sheet.open && sheet.tab==='active' && find('more') && find('setup'),'cat opens active and keeps setup');
     assert(island.panel.visible && !atTop() && !island.panel.keyWindow,'panel below menu without taking focus');
     pressCat();
     assert(!sheet.open && !island.panel.visible,'second click closes without a notch strip');
@@ -840,12 +865,14 @@ function run(argv) {
     press('finish');
     assert(!sheet.open && current.counts.wait===0,'auto collapse on last resolution');
     press('expand');
-    assert(sheet.tab==='all','nothing left to review');
+    assert(sheet.tab==='active' && find('visit','3') && !find('visit','4'),'expand shows active tasks');
     press('advance');
     assert(current.counts.wait===1 && sheet.open,'demo new prompt');
     press('snooze','check');
     assert(!sheet.open && current.all.find(r=>r.id==='check').muted,'snoozed');
     press('expand');
+    assert(!find('restore','check'),'snooze hides the task from active');
+    press('all');
     press('restore','check');
     press('todo');
     press('dismiss','check');
@@ -859,7 +886,9 @@ function run(argv) {
     assert(!sheet.open,'manual collapse');
     target.mouseEntered(null);
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.35));
-    assert(sheet.open && find('snooze'),'hover opens without a click');
+    assert(sheet.open && sheet.tab==='active' && find('visit','0'),'hover opens active without a click');
+    press('todo');
+    assert(find('snooze'),'pending actions after hover');
     target.mouseExited(null);
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.85));
     assert(!sheet.open && find('expand'),'pointer exit collapses');
@@ -873,6 +902,8 @@ function run(argv) {
     click('重置演示');
     assert(!sheet.open && !island.panel.visible && badgeText()==='演示 1' && livePrefs.island,'isolated menu demo');
     pressCat();
+    assert(sheet.tab==='active' && current.active.length===4 && !find('next') && !find('visit','6'),'four active sessions in menu');
+    press('all');
     assert(sheet.tab==='all' && find('next') && find('visit','6'),'all states in menu-only mode');
     press('next');
     press('visit','5');
@@ -910,6 +941,13 @@ function run(argv) {
     assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');
     click('仅用菜单栏');
     assert(!island.panel.visible && badgeText()==='0','hide island');
+    pressCat();
+    assert(sheet.tab==='active' && !find('visit') && !find('setup'),'history only, no false setup prompt');
+    press('all');
+    assert(find('visit'),'finished session still available');
+    press('active');
+    assert(!find('visit'),'back to active');
+    pressCat();
     const idleWidth=item.button.bounds.size.width;
     signal('UserPromptSubmit');
     click('立即刷新');
@@ -920,12 +958,13 @@ function run(argv) {
     click('立即刷新');
     click('立即刷新');
     assert(simulatedAlerts===1 && islandNotices===1,'one system banner only');
-    assert(badgeText()==='0' && current.title==='1' && sheet.tab==='all' && !sheet.automatic,'banner leaves open list alone');
+    assert(badgeText()==='0' && current.title==='1' && sheet.tab==='active' && !sheet.automatic,'banner leaves open list alone');
     pressCat();
     assert(!island.panel.visible,'no duplicate island');
     click('显示灵动岛');
     assert(island.panel.visible && !sheet.open,'mode switch does not replay');
     press('expand');
+    press('todo');
     const old=find('dismiss');
     signal('PostToolUse');
     signal('UserPromptSubmit');
@@ -1006,7 +1045,7 @@ function run(argv) {
       press('recent');
       assert(recent && !alerts && current.readOnly && current.all.length===1 && current.all[0].source==='claude',
         'recent scope keeps hooks when the isolated Codex home is empty');
-      assert(find('visit') && !find('snooze') && !find('recent'),'read-only recent actions');
+      assert(sheet.tab==='active' && find('visit') && !find('snooze') && !find('recent'),'read-only recent actions');
       pressCat();
       assert(!island.panel.visible,'close recent panel');
     }

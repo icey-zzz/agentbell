@@ -512,6 +512,80 @@ test('Menu-only counts all running sessions, even off-page, independently of att
   assert.equal(menuModel.badge(active,true).text,'1');
   assert.equal(menuModel.badge(active,false,true).text,'演示 15');
 });
+test('Active keeps open requests, recent failures and running tasks, with no per-agent limit',()=>{
+  const {add,update,sheet}=harness();
+  add('done','Stop');
+  add('stopped','Interrupt');
+  add('idle','SessionStart');
+  add('failed','StopFailure').source='antigravity';
+  add('request','PermissionRequest').source='codex';
+  add('explicit','PermissionPrompt').source='gemini';
+  for(let i=0;i<14;i++) add('task-'+i,'UserPromptSubmit');
+  sheet.expand('active',base);
+  const first=update(0,false);
+  assert.equal(first.layout.active,17);
+  assert.equal(first.layout.total,20);
+  assert.equal(first.layout.pages,3);
+  assert.deepEqual(first.layout.rows.slice(0,3).map(r=>r.id),['explicit','request','failed']);
+  sheet.page=2;
+  assert.equal(update(120000,false).layout.rows.length,5);
+  const quiet=update(120001,false);
+  assert.equal(quiet.layout.page,0);
+  assert.equal(quiet.layout.count,0);
+  assert.deepEqual(quiet.layout.rows.map(r=>r.state),['verify','verify','failed']);
+  assert.equal(quiet.view.counts.unknown,15);
+  assert.equal(update(1799999).view.active.length,3);
+  const later=update(1800000);
+  assert.equal(later.view.title,'2');
+  assert.equal(later.view.active.length,2);
+  assert.equal(later.view.counts.failed,1);
+  assert.equal(later.view.all.length,20);
+  assert.equal(update(86399999).view.active.length,2);
+  assert.equal(update(86400000).layout.total,0);
+});
+test('Active follows resolution, mute, snooze and fresh work without replaying a notification',()=>{
+  const {add,box,sheet,update}=harness();
+  const task=add('one');
+  const row=update().view.all[0];
+  box.mute(row,base,true);
+  sheet.expand('active',base);
+  assert.equal(update(59999).layout.active,0);
+  assert.equal(update(60000).opened,true);
+  assert.equal(sheet.tab,'todo');
+  assert.equal(update(60001).opened,false);
+  box.mute(row,base+60002);
+  sheet.expand('active',base+60002);
+  assert.equal(update(60003).layout.active,0);
+  sheet.expand('all',base+60003);
+  assert.equal(update(60004).layout.rows[0].muted,'本次已忽略');
+  sheet.expand('active',base+60004);
+  task.events.push(event('PostToolUse',61000));
+  assert.equal(update(62000).layout.rows[0].state,'busy');
+  sheet.detail=task.id;
+  task.events.push(event('Stop',63000));
+  const finished=update(63000).layout;
+  assert.ok(finished.detail && finished.active===0);
+  assert.equal(finished.rows[0].state,'done');
+  sheet.detail='';
+  assert.equal(update(64000).layout.rows.length,0);
+  task.events.push(event('UserPromptSubmit',65000));
+  assert.equal(update(65000).layout.rows[0].id,task.id);
+});
+test('Both placements open Active for aggregated views and preserve explicit log selection',()=>{
+  for(const readOnly of [true,false]) for(const recent of [false,true]) {
+    const {sheet,update,add}=harness();
+    add('archive','Stop');
+    const {view}=update();
+    Object.assign(view,{readOnly,recent});
+    sheet.update(view,false,base);
+    sheet.hover(true,base);
+    sheet.tick(base+300);
+    assert.equal(sheet.tab,island.defaultTab(view));
+    assert.equal(sheet.layout(view,false,base,720).rows.length,readOnly && !recent?1:0);
+    sheet.expand('all',base);
+    assert.equal(sheet.layout(view,false,base,720,false).rows[0].id,'archive');
+  }
+});
 test('Menu-only placement survives a preferences reload, independently of reminders',()=>{
   for(const alerts of [false,true]) {
     const prefs=island.preferences({island:false,alerts});
@@ -610,10 +684,10 @@ test('Hover waits for intent, holds the list, and collapses on exit or timeout',
   sheet.hover(false,base+219);sheet.tick(base+500);
   assert.ok(!sheet.open);
   sheet.hover(true,base+501);sheet.tick(base+721);
-  assert.ok(sheet.open && sheet.tab==='all');
+  assert.ok(sheet.open && sheet.tab==='active');
   add('a');
   assert.equal(update(800).opened,false);
-  assert.equal(sheet.tab,'all');
+  assert.equal(sheet.tab,'active');
   sheet.hover(false,base+1000);sheet.tick(base+1699);
   assert.ok(sheet.open);
   sheet.tick(base+1700);
@@ -849,7 +923,7 @@ test('Settings stay in place while alerts and pointer transitions arrive',()=>{
   sheet.collapse();
   sheet.hover(true,base+100000);
   sheet.tick(base+100300);
-  assert.ok(!sheet.settings && sheet.tab==='todo');
+  assert.ok(!sheet.settings && sheet.tab==='active' && sheet.ready);
 });
 test('Optional completion expansion requires a live running to completed transition',()=>{
   const sheet=new island.State();
@@ -1138,6 +1212,47 @@ test('Recent view deduplicates only matching Codex rollouts and preserves hook-o
   assert.equal(view.counts.wait,1);
   assert.equal(view.counts.done,0);
   assert.equal(hooks.length,3);
+});
+function paired(logEvents,hookEvents) {
+  const row={id:'codex:0123456789ab',source:'codex',name:'chosen'};
+  const log={...row,events:logEvents};
+  const signal={...row,events:hookEvents};
+  const both=menuModel.withPeers({sessions:[log]},{sessions:[signal]},true);
+  const view=menuModel.snapshot(both,base,new Inbox());
+  assert.equal(view.all.length,1);
+  assert.deepEqual(view.added,[]);
+  assert.equal(log.hooks,undefined);
+  return view;
+}
+test('A newer Codex stop or unresolved request beats stale progress in Recent',()=>{
+  const started=event('task_started',-15000), end=event('task_complete',-14000);
+  const done=paired([started],[event('Stop',-2000)]);
+  assert.equal(done.counts.done,1);
+  assert.equal(done.active.length,0);
+  assert.deepEqual(done.all[0].progress,{start:started.ts,end:base-2000});
+  const request=event('PermissionRequest',-2000);
+  const pending=paired([started,end],[request]);
+  assert.equal(pending.active[0].state,'verify');
+  assert.equal(pending.active[0].progress,undefined);
+  assert.equal(paired([started,event('token_count',-1000)],[request]).counts.verify,1);
+  assert.equal(paired([started,event('task_complete',-500)],[request]).active.length,0);
+  assert.equal(paired([started,end],[event('UserPromptSubmit',-400)]).counts.busy,1);
+  assert.equal(paired([started],[event('Stop',31000)]).counts.busy,1);
+  assert.equal(paired([started],[event('Stop',-16000)]).counts.busy,1);
+});
+test('Raw rollout and pseudonymous hook turns agree before accepting a late terminal event',()=>{
+  const started=event('task_started',-3000,{turn:'sample-turn'});
+  const hook=(kind,turn,dt)=>project({hook_event_name:kind,session_id:'sample',turn_id:turn},base+dt);
+  const stale=hook('Stop','older-turn',-500);
+  assert.equal(paired([started],[stale]).counts.busy,1);
+  assert.equal(paired([started],[hook('Stop','sample-turn',-500)]).counts.done,1);
+  const usage=event('token_count',-100);
+  assert.equal(paired([started,usage],[hook('Stop','sample-turn',-500)]).counts.done,1);
+  assert.equal(paired([started,usage],[stale]).counts.busy,1);
+  assert.equal(paired([started],[hook('Interrupt','sample-turn',-500)]).counts.interrupted,1);
+  assert.equal(paired([started],[hook('PermissionRequest','older-turn',-500)]).counts.busy,1);
+  assert.equal(paired([started],[hook('UserPromptSubmit','older-turn',-5000),stale]).counts.busy,1);
+  assert.equal(paired([started],[hook('UserPromptSubmit','new-turn',-700),hook('Stop','new-turn',-500)]).counts.done,1);
 });
 test('A closed session retains a previously seen title in the view but never a return target',()=>{
   const seen=new Map(),id='claude:0123456789ab';

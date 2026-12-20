@@ -78,6 +78,12 @@ const AgentBell = (() => {
   const day=86400000;
   const attention = ['wait','verify','failed'];
   const priority=[...attention,'busy','interrupted','done','unknown'];
+  // A display filter only. Never expire a request, change its outcome or
+  // discard its reminder just because a session left the first tab.
+  const failureWindow=30*60*1000;
+  const isActive=(row,now)=>!row.muted && (row.reminder || row.state==='busy' ||
+    row.state==='wait' || row.state==='verify' ||
+    (row.state==='failed' && now-row.ts<failureWindow));
   const compare=(a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state) ||
     (attention.includes(a.state)?a.ts-b.ts:b.ts-a.ts);
 
@@ -285,6 +291,6 @@ const AgentBell = (() => {
       return [...added];
     }
   }
-  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare};
+  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare,isActive};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

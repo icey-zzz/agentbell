@@ -117,12 +117,50 @@ const BellMenu = ((engine, examples) => {
     }
   }
 
-  // A selected Codex log owns the Codex rows in this read-only view.
-  // Never add a second copy from its hooks or mutate the cached signal feed.
+  // Manually selected logs keep their original scope. Recent sessions can
+  // have two sources. Keep both streams separate, without mutating a reader.
   function withPeers(logs,signals,recent=false) {
-    const covered=new Set(logs.sessions.map(s=>s.id));
-    const others=signals.sessions.filter(s=>s.source!=='codex' || (recent && !covered.has(s.id)));
-    return {sessions:logs.sessions.concat(others),note:[logs.note,signals.note].filter(Boolean).join(' · ')};
+    const sessions=logs.sessions.slice();
+    const index=new Map(sessions.map((log,i)=>[log.id,i]));
+    for(const s of signals.sessions) {
+      if(s.source==='codex' && !recent) continue;
+      const i=index.get(s.id);
+      if(i===undefined || s.source!=='codex') sessions.push(s);
+      else sessions[i]={...sessions[i],hooks:s.events};
+    }
+    return {sessions,note:[logs.note,signals.note].filter(Boolean).join(' · ')};
+  }
+
+  // A progress marker cannot settle an approval, and a late Stop from
+  // another turn must not close the current task.
+  function reconcile(log,events,hooks,now) {
+    const hook=engine.classify(hooks,now);
+    if(!hook.ts || hook.ts>now+30000 || now-hook.ts>=day) return log;
+    if(!log.ts || log.ts>now+30000 || now-log.ts>=day) return hook;
+    const ended=log.state==='done' || log.state==='interrupted';
+    const start=log.progress?.start;
+    const request=hook.state==='verify';
+    const terminal=hook.state==='done' || hook.state==='interrupted';
+    const openRequest=request && start && hook.ts>=start && !ended;
+    const trailingUsage=terminal && start && hook.ts>start && !ended &&
+      log.history.at(-1)?.kind==='token_count' && !(log.progress.activity>hook.ts);
+    if(hook.ts<=log.ts && !openRequest && !trailingUsage) return log;
+    const submit=hooks.findLast(e=>e.kind==='UserPromptSubmit');
+    if(submit && submit.ts>log.ts && submit.ts<=hook.ts) return hook;
+    const raw=events.find(e=>e.turn)?.turn;
+    const turn=hook.history.findLast(e=>e.turn && (!submit || e.ts>=submit.ts))?.turn || submit?.turn;
+    if(raw && turn) {
+      const key=typeof module==='undefined' ? turnKey(raw) : require('./adapters.cjs').hash(raw);
+      if(key!==turn) return ended && request && !submit ? hook : log;
+    } else if(start && submit && submit.ts<start && !request) {
+      return log;
+    }
+    if(ended) return request ? hook : log;
+    if(start) {
+      hook.progress={...log.progress};
+      if(terminal) hook.progress.end=hook.ts;
+    }
+    return hook;
   }
 
   function combineLogs(feeds) {
@@ -154,8 +192,9 @@ const BellMenu = ((engine, examples) => {
 
   function snapshot(feed, now, inbox, reminderTime=now) {
     const rows=[];
-    for (const {id,name,events,source} of feed.sessions) {
-      const x=engine.classify(events,now);
+    for (const {id,name,events,source,hooks} of feed.sessions) {
+      const log=engine.classify(events,now);
+      const x=hooks ? reconcile(log,events,hooks,now) : log;
       // Avoid filling the menu with long-finished sessions. Keep every active one.
       if (!x.ts || now-x.ts>=day) continue;
       rows.push({id,name,source,...x});
@@ -168,10 +207,11 @@ const BellMenu = ((engine, examples) => {
       r.muted=inbox.status(r,reminderTime);
       r.reminder=inbox.hasReminder(r);
     }
-    const needs=rows.filter(r=>engine.attention.includes(r.state) && !r.muted);
+    const active=rows.filter(r=>engine.isActive(r,now));
+    const needs=active.filter(r=>engine.attention.includes(r.state));
     const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
     const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') : '近 24 小时暂无信号';
-    return {all:rows,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
+    return {all:rows,active,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }

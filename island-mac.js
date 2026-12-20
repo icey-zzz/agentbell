@@ -102,7 +102,7 @@ function createIslandPanel(target,iconFor,statusButton) {
   function drawRow(r,y,v) {
     const provider=AgentBell.providers[r.source];
     const [bg,fg]=tones[r.source];
-    const slim=v.all&&!v.detail;
+    const slim=v.tab!=='todo'&&!v.detail;
     const size=slim?36:42;
     const top=y+(slim?12:16);
     const pad=r.source==='codex'?0:5;
@@ -295,21 +295,29 @@ function createIslandPanel(target,iconFor,statusButton) {
     stamp=key;
   }
   function drawContent(v,view) {
-    button('todo','待处理  '+v.count,14,7,90,34,null,null,v.all?gray:white,14);
-    button('all','全部会话  '+v.total,108,7,112,34,null,null,v.all?white:gray,14);
+    line(49);
+    function tab(key,title,x,width,hint) {
+      const selected=v.tab===key;
+      const b=button(key,title,x,7,width,34,null,null,selected?white:gray,14);
+      b.toolTip=hint;
+      if(selected) box(x+12,48,width-24,2,1,white);
+    }
+    tab('active','活跃  '+v.active,8,80,'执行中、未解决的请求和近 30 分钟的异常，暂时隐藏已静音的会话');
+    tab('todo','待处理  '+v.count,88,94,'明确的交互提示和到期提醒');
+    tab('all','全部  '+v.total,182,80,'近 24 小时的所有会话，含已结束、中断、静音和状态未知的会话');
     if(view.canDiscover) {
       if(v.readOnly) label('只读',268,14,48,12,gray,0.25,right);
       const recent=button('recent','汇总近 24 小时',330,9,140,30,null,fill,white,12);
       recent.toolTip='只读查看近期 Codex 日志和已接入的助手，切换后暂停桌面提醒';
     } else if(v.readOnly) label(view.recent?'近 24 小时 · 只读':'只读进度',310,14,160,12,gray,0.25,right);
     if(v.demo) label('演示模式',340,14,130,12,amber,0.25,right);
-    line(49);
-    box(v.all?116:23,48,v.all?96:72,2,1,white);
     if(!v.rows.length) {
-      label(v.all?(v.readOnly?'等待会话进度':'等待接入'):'暂时没有需要回应的会话',20,73,452,15,white,0.25,center);
-      if(v.all && v.readOnly) label('近 24 小时未读到有效的轮次信号',20,105,452,12,gray,0,center);
-      else if(v.all) button('setup','接入与诊断',174,103,144,28);
-      else button('all','查看全部会话',174,103,144,28);
+      const message=!v.total?(v.readOnly?'等待会话进度':'等待接入'):
+        v.tab==='active'?'暂时没有活跃会话':'暂时没有需要回应的会话';
+      label(message,20,73,452,15,white,0.25,center);
+      if(v.total) button('all','查看全部 '+v.total+' 个会话',156,103,180,28);
+      else if(v.readOnly) label('近 24 小时未读到有效的轮次信号',20,105,452,12,gray,0,center);
+      else button('setup','接入与诊断',174,103,144,28);
     }
     v.rows.forEach((row,i)=>{
       if(i) line(54+i*v.stride);

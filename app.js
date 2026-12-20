@@ -29,6 +29,7 @@ function connectAlerts() {
   },render);
 }
 let lastView = '', rows = [], filter = '', focusId = '', handles = [], version = 0, source = 'demo', reading = false;
+let activeOnly=true;
 const item = (tag, cls, value) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
@@ -90,9 +91,12 @@ function render() {
     btn.onclick=()=>{filter=filter===k?'':k;render()};
     $('stats').append(btn);
   }
-  const shown = list.filter(r=>!filter || filter===r.state);
-  $('listTitle').textContent = (filter?states[filter][0]:'全部会话')+' · '+shown.length;
-  $('clear').disabled=!filter;
+  // The status cards always search the entire source, even from Active.
+  const active=list.filter(r=>AgentBell.isActive(r,now));
+  const shown=filter?list.filter(r=>filter===r.state):activeOnly?active:list;
+  $('listTitle').textContent = (filter?states[filter][0]:activeOnly?'活跃会话':'全部会话')+' · '+shown.length;
+  $('clear').textContent = filter || activeOnly?'显示全部 · '+list.length:'只看活跃 · '+active.length;
+  $('clear').disabled=!list.length && !filter;
   const selected = shown.find(r=>r.id===focusId) || shown[0];
   focusId=selected?.id || '';
   $('sessions').replaceChildren();
@@ -103,7 +107,8 @@ function render() {
     btn.onclick=()=>{focusId=r.id;render();if(matchMedia('(max-width:880px)').matches)$('detail').scrollIntoView({block:'nearest'})};
     $('sessions').append(btn);
   }
-  if (!selected) $('sessions').append(item('div','empty','这里暂无会话'));
+  if (!selected) $('sessions').append(item('div','empty',!filter && activeOnly && list.length?
+    '暂时没有活跃会话，点「显示全部」查看历史。':'这里暂无会话'));
   $('detail').hidden=!selected;
   $('detail').replaceChildren();
   if(!selected) return;
@@ -164,6 +169,7 @@ function makeDemo(i, row=scenarios.demo()[i]) {
 function notice(s){$('notice').textContent=s;$('notice').hidden=!s}
 function reset(){
   connectAlerts();
+  activeOnly=true;
   version++;lastView='';aliases.clear();handles=[];filter='';focusId='';source='demo';rows=scenarios.demo().map((row,i)=>makeDemo(i,row));
   notice('');render();
 }
@@ -200,13 +206,17 @@ async function refresh() {
       } catch { messages.add('文件 '+(i+1)+' 读取失败，请重新选择。'); }
     }
     if(gen===version){
+      // Keep explicitly chosen rollout files visible, even after completion.
+      if(!loadedOnce && readable) activeOnly=!loaded.some(r=>!r.hook);
       rows=loaded;
       loadedOnce ||= readable;
       notice([...messages].join(' '));
       // Avoid redrawing an unchanged dashboard on every file poll.
+      const now=Date.now();
       const fingerprint=JSON.stringify(rows.map(r=>{
-        const x=classify(r.events);
-        return [r.id,r.name,x.state,x.requests,Date.now()-x.ts>=AgentBell.day,x.reason,age(x.ts,Date.now()),x.history.map(e=>[e.kind,e.ts])];
+        const x=classify(r.events,now);
+        return [r.id,r.name,x.state,x.requests,AgentBell.isActive(x,now),now-x.ts>=AgentBell.day,
+          x.reason,age(x.ts,now),x.history.map(e=>[e.kind,e.ts])];
       }));
       if (fingerprint!==lastView || alerts.due()) {lastView=fingerprint;render()}
     }
@@ -266,7 +276,7 @@ $('close').onclick=()=>$('help').close();
 $('choose').onclick=()=>{tab(false);pick()};
 $('connect').onclick=pick;
 $('reset').onclick=reset;
-$('clear').onclick=()=>{filter='';render()};
+$('clear').onclick=()=>{activeOnly=!filter && !activeOnly;filter='';render()};
 $('ring').onclick=()=>{
   if (source!=='demo') return;
   // Give each trial its own ID even though the demo clock is frozen.
