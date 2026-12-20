@@ -30,6 +30,9 @@ dialog{border:0;padding:0;width:min(500px,92vw);border-radius:19px;color:var(--f
 @media(max-width:650px){.wrap{padding:0 14px}.top{height:auto;flex-wrap:wrap;padding-top:14px}.logo{font-size:20px}.logo svg{width:29px}nav{order:3;width:100%;height:46px;gap:22px;margin:3px 0 0}h1{font-size:25px}.intro p,.btn{font-size:13px}.cards,.columns,.scores{gap:9px}.cards{grid-template-columns:repeat(2,1fr)}.card{padding:9px 11px;font-size:13px}.columns{margin-top:13px}.actions{width:100%}.actions .main{flex:1}.row{padding:11px 12px;gap:9px}.row .bot{width:38px}.detail{padding:15px}.identity .bot{width:43px}.panelhead{padding:0 14px;height:46px}.event{font-size:12px;gap:6px}.event code{font-size:10px}.score{padding:12px;flex-direction:column}.score b{margin:auto;font-size:21px}.benchrow{grid-template-columns:1.7fr 1fr 1fr 1fr;gap:5px;padding:11px 9px;font-size:12px}.benchrow:first-child{font-size:11px}footer{font-size:10px;gap:12px}.reason{margin:15px 0}.caption b{font-size:14px}.event span{min-width:0;line-height:1.4}}
 [hidden]{display:none!important}
 
+#sessions>.btn{display:block;margin:12px auto}
+.detail>.btn{margin:4px 8px 4px 0}
+
 /* Local alerts */
 #alertBar{display:flex;align-items:center;gap:12px;border:1px solid #f7cf92;background:#fff6e6;border-radius:14px;color:#803b00;margin-top:22px;padding:14px 17px}
 #alertBar:not([hidden]) + #board .intro{margin-top:23px}

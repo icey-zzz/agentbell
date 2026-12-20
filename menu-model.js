@@ -190,14 +190,25 @@ const BellMenu = ((engine, examples) => {
     return {text:demo ? ('演示 '+value).trim() : value,label};
   }
 
-  function snapshot(feed, now, inbox, reminderTime=now) {
+  function snapshot(feed, now, inbox, reminderTime=now, options={}) {
     const rows=[];
+    const prefs=engine.listPreferences(options.prefs);
+    let hasSignals=false;
+    let inspected;
     for (const {id,name,events,source,hooks} of feed.sessions) {
       const log=engine.classify(events,now);
       const x=hooks ? reconcile(log,events,hooks,now) : log;
       // Avoid filling the menu with long-finished sessions. Keep every active one.
       if (!x.ts || now-x.ts>=day) continue;
-      rows.push({id,name,source,...x});
+      hasSignals=true;
+      const row={id,name,source,...x};
+      // Selected logs are explicit inspections. In aggregate views filter
+      // before the inbox, badges, menus, pagination and recap see the rows.
+      if(options.list && !(options.selected && source==='codex') && !options.list.include(row,now,prefs)) {
+        if(id===options.detail && row.unread) inspected={...row,unread:false,closable:false};
+        continue;
+      }
+      rows.push(row);
     }
     rows.sort(engine.compare);
     const counts=Object.fromEntries(order.map(state=>[state,0]));
@@ -210,8 +221,9 @@ const BellMenu = ((engine, examples) => {
     const active=rows.filter(r=>engine.isActive(r,now));
     const needs=active.filter(r=>engine.attention.includes(r.state));
     const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
-    const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') : '近 24 小时暂无信号';
-    return {all:rows,active,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
+    const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') :
+      hasSignals?'暂时没有新任务':'近 24 小时暂无信号';
+    return {all:rows,active,inspected,hasSignals,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }

@@ -13,9 +13,13 @@ const states = {
 };
 const keys = AgentBell.priority;
 const aliases = new Map();
+const prefs=AgentBell.listPreferences();
+let sessions,expanded=false;
 let alerts, loadedOnce = false;
 function connectAlerts() {
   alerts?.dispose();
+  sessions=new AgentBell.SessionList();
+  expanded=false;
   loadedOnce = false;
   alerts = createAlerts(id=>{
     $('help').close();
@@ -68,12 +72,14 @@ function identity(el, r, subtitle) {
   const line=item('small','',provider+(r.short?'  ·  '+r.short:'')+'  /  '+subtitle);
   line.title=line.textContent;
   title.append(caption,line);
-  el.append(mark,title,item('span','badge',states[r.state][0]));
+  const status=r.unread?(r.state==='done'?'已完成 · 未读':'异常 · 未读'):states[r.state][0];
+  el.append(mark,title,item('span','badge',status));
 }
 function render() {
   const demo = source === 'demo';
   const now = demo ? demoTime : Date.now();
-  const list = rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)})).filter(r=>!r.hook || now-r.ts<AgentBell.day);
+  const list=rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)}))
+    .filter(r=>(!demo && !r.hook) || sessions.include(r,now,prefs));
   list.sort(AgentBell.compare);
   $('ring').hidden = !demo;
   alerts.update(list,now,source,demo || loadedOnce);
@@ -81,14 +87,17 @@ function render() {
   const n=count('wait'), u=count('verify');
   $('mode').textContent = demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新';
   $('reset').textContent = demo ? '重置演示' : '断开并返回演示';
-  $('headline').textContent = !list.length?'没有可识别的会话':n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':'暂无明确的交互请求';
-  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中'+(count('interrupted')?'，'+count('interrupted')+' 个已中断':'')+'。':'请选择 AgentBell 信号文件或 Codex 日志。';
+  const unread=list.filter(r=>r.unread && r.state==='done').length;
+  $('headline').textContent = !list.length?(rows.length?'暂时没有新任务':'没有可识别的会话'):
+    n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':unread?unread+' 个结果未读':'暂无明确的交互请求';
+  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中，'+unread+' 个完成未读。':
+    rows.length?'有新进度时，会话会重新出现。':'请选择 AgentBell 信号文件或 Codex 日志。';
   $('stats').replaceChildren();
   for(const k of keys){
     const btn = item('button','card '+k+(filter===k?' active':''));
     btn.setAttribute('aria-pressed',String(filter===k));
     btn.append(graphic(k),item('span','',states[k][0]),item('b','',count(k)));
-    btn.onclick=()=>{filter=filter===k?'':k;render()};
+    btn.onclick=()=>{filter=filter===k?'':k;expanded=false;render()};
     $('stats').append(btn);
   }
   // The status cards always search the entire source, even from Active.
@@ -97,18 +106,25 @@ function render() {
   $('listTitle').textContent = (filter?states[filter][0]:activeOnly?'活跃会话':'全部会话')+' · '+shown.length;
   $('clear').textContent = filter || activeOnly?'显示全部 · '+list.length:'只看活跃 · '+active.length;
   $('clear').disabled=!list.length && !filter;
-  const selected = shown.find(r=>r.id===focusId) || shown[0];
+  const visible=expanded?shown:shown.slice(0,prefs.limit);
+  const selected = visible.find(r=>r.id===focusId) || visible[0];
   focusId=selected?.id || '';
   $('sessions').replaceChildren();
-  for(const r of shown) {
+  for(const r of visible) {
     const btn=item('button','row '+r.state+(r.id===focusId?' selected':''));
     btn.setAttribute('aria-pressed',String(r.id===focusId));
     identity(btn,r,(r.muted?r.muted+' · ':'')+age(r.ts,now));
     btn.onclick=()=>{focusId=r.id;render();if(matchMedia('(max-width:880px)').matches)$('detail').scrollIntoView({block:'nearest'})};
     $('sessions').append(btn);
   }
+  if(shown.length>prefs.limit) {
+    const more=item('button','btn',expanded?'收起列表':'展开其余 '+(shown.length-prefs.limit)+' 条');
+    more.setAttribute('aria-expanded',String(expanded));
+    more.onclick=()=>{expanded=!expanded;render()};
+    $('sessions').append(more);
+  }
   if (!selected) $('sessions').append(item('div','empty',!filter && activeOnly && list.length?
-    '暂时没有活跃会话，点「显示全部」查看历史。':'这里暂无会话'));
+    '暂时没有活跃会话，点「显示全部」查看其余会话。':'这里暂无会话'));
   $('detail').hidden=!selected;
   $('detail').replaceChildren();
   if(!selected) return;
@@ -127,6 +143,11 @@ function render() {
   panel.append(head,reason);
   if(!demo && r.hook) panel.append(item('p','localHint','使用 Mac 菜单栏的「回到会话」定位。网页没有本机窗口权限。'));
   panel.append(item('h3','','最近的信号'),flow);
+  if(r.closable && !r.reminder && !r.muted) {
+    const close=item('button','btn',r.unread?'标为已读并收起':'归档本次记录');
+    close.onclick=()=>{sessions.mark(r);render()};
+    panel.append(close);
+  }
   if (source==='live' && r.requests) {
     if (r.muted) panel.append(item('p','note',r.muted+'，原请求保持不变。'));
     const actions=item('div','remind');
@@ -215,7 +236,7 @@ async function refresh() {
       const now=Date.now();
       const fingerprint=JSON.stringify(rows.map(r=>{
         const x=classify(r.events,now);
-        return [r.id,r.name,x.state,x.requests,AgentBell.isActive(x,now),now-x.ts>=AgentBell.day,
+        return [r.id,r.name,x.state,x.requests,!r.hook || sessions.include({...x,id:r.id},now,prefs),
           x.reason,age(x.ts,now),x.history.map(e=>[e.kind,e.ts])];
       }));
       if (fingerprint!==lastView || alerts.due()) {lastView=fingerprint;render()}
@@ -276,7 +297,7 @@ $('close').onclick=()=>$('help').close();
 $('choose').onclick=()=>{tab(false);pick()};
 $('connect').onclick=pick;
 $('reset').onclick=reset;
-$('clear').onclick=()=>{activeOnly=!filter && !activeOnly;filter='';render()};
+$('clear').onclick=()=>{activeOnly=!filter && !activeOnly;filter='';expanded=false;render()};
 $('ring').onclick=()=>{
   if (source!=='demo') return;
   // Give each trial its own ID even though the demo clock is frozen.

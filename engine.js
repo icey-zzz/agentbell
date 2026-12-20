@@ -80,16 +80,60 @@ const AgentBell = (() => {
   const priority=[...attention,'busy','interrupted','done','unknown'];
   // A display filter only. Never expire a request, change its outcome or
   // discard its reminder just because a session left the first tab.
-  const failureWindow=30*60*1000;
-  const isActive=(row,now)=>!row.muted && (row.reminder || row.state==='busy' ||
-    row.state==='wait' || row.state==='verify' ||
-    (row.state==='failed' && now-row.ts<failureWindow));
+  const isActive=row=>!row.muted && (row.reminder || row.state==='busy' ||
+    row.state==='wait' || row.state==='verify' || row.state==='failed' || row.unread===true);
+  const windows={idle:[5,15,30,60],keep:[30,120,1440],limit:[3,5,8]};
+  function listPreferences(values) {
+    const choice=(key,fallback)=>windows[key].includes(values?.[key])?values[key]:fallback;
+    return {idle:choice('idle',15),keep:choice('keep',120),limit:choice('limit',5)};
+  }
+
+  // A mark applies to one outcome or request, never to an entire thread.
+  // Only anonymous native session keys and timestamps may survive a restart.
+  class SessionList {
+    constructor(saved=[],now=Date.now()) {
+      this.marks=new Map();
+      if(Array.isArray(saved)) for(const entry of saved) {
+        if(!Array.isArray(entry)) continue;
+        const [id,state,ts]=entry;
+        if(this.storable(id) && ['done','failed','verify','unknown'].includes(state) &&
+          Number.isSafeInteger(ts) && ts<=now+30000 && ts>now-day) this.marks.set(id,{state,ts});
+      }
+    }
+    storable(id) {return /^(codex|claude|gemini|antigravity):[a-f0-9]{12}$/.test(id);}
+    records(now) {
+      const records=[];
+      for(const [id,{state,ts}] of this.marks) {
+        if(now-ts>=day) this.marks.delete(id);
+        else if(this.storable(id)) records.push([id,state,ts]);
+      }
+      return records;
+    }
+    mark(row) {
+      if(!row?.closable || !row.ts || row.reminder || row.muted) return false;
+      this.marks.set(row.id,{state:row.state,ts:row.ts});
+      return true;
+    }
+    // Only decorate freshly classified rows. The underlying feed is untouched.
+    include(row,now,prefs) {
+      const {state,ts}=row;
+      const age=now-ts;
+      if(!ts || age>=day || state==='interrupted') return false;
+      if(state==='done' && (row.closedOnly || age>=prefs.keep*60000)) return false;
+      if(state==='unknown' && age>=prefs.idle*60000) return false;
+      row.unread=state==='done' || state==='failed';
+      row.closable=row.unread || state==='unknown' ||
+        (state==='verify' && row.pending?.length===1);
+      const mark=this.marks.get(row.id);
+      return !row.closable || !mark || mark.state!==state || ts>mark.ts;
+    }
+  }
   const compare=(a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state) ||
     (attention.includes(a.state)?a.ts-b.ts:b.ts-a.ts);
 
   function classify(events, now = Date.now()) {
     let turn='', end=false, started=false, last, compacting=false, failure, interrupted;
-    let progress;
+    let progress,completedAt;
     const children=new Set(), pending=[], history=[];
     const finishedTurns=new Set(), calls=new Map();
     function candidates(e,kind) {
@@ -148,6 +192,7 @@ const AgentBell = (() => {
         if(interrupted) children.clear();
         interrupted=null;
         progress=k==='task_started'?{start:e.ts}:undefined;
+        completedAt=undefined;
         started=true;
         end=compacting=false;
         pending.length=0;
@@ -192,6 +237,8 @@ const AgentBell = (() => {
         end=true;
         if(k==='SessionEnd') children.clear();
       }
+      // SessionEnd is cleanup. It must not reset the unread clock after Stop.
+      if(end && !children.size && !compacting && !completedAt && k!=='SessionEnd') completedAt=e.ts;
       last=e;
       history.push(e);
     }
@@ -215,7 +262,11 @@ const AgentBell = (() => {
       '本轮已中断，请回到原会话检查进度后再决定是否继续',interrupted.ts);
     if(failure) return {...result('failed',labels[failure.kind]+'，请查看原窗口',failure.ts),
       requests:[JSON.stringify([turn,failure.kind,failure.ts,failure.call])]};
-    if(end && !children.size && !compacting) return result('done','本轮已结束，结果请回原窗口查看');
+    if(end && !children.size && !compacting) {
+      const done=result('done','本轮已结束，结果请回原窗口查看',completedAt || last.ts);
+      if(!completedAt) done.closedOnly=true;
+      return done;
+    }
     if(now-last.ts>maxAge) return result('unknown','超过 2 分钟没有确认状态的新证据');
     if(last.kind==='SessionStart') return result('unknown','会话已打开，等待任务信号');
     if(compacting) return result('busy','正在压缩上下文');
@@ -291,6 +342,7 @@ const AgentBell = (() => {
       return [...added];
     }
   }
-  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare,isActive};
+  return {parse,classify,baseline,labels,hooks,providers,maxAge,validLabel,Inbox,day,attention,priority,compare,
+    isActive,windows,listPreferences,SessionList};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

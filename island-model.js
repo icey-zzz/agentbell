@@ -1,11 +1,11 @@
 'use strict';
 // Platform independent. Read-only completion cards are opt-in, never permission requests.
-const BellIsland = (() => {
+const BellIsland = ((engine) => {
   const pending = r => !r.muted && (r.state==='wait' || !!r.reminder);
   // Explicitly selected logs stay visible even when their turn has ended.
   const defaultTab = view => view.readOnly && !view.recent ? 'all' : 'active';
   // A stale button must never affect a newer request in the same session.
-  const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route]);
+  const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route,row.reminder]);
   const safeName = (row,demo,all) => demo ? row.name.split(' · ')[0] :
     all ? row.name : '会话 · '+row.id.split(':').pop().slice(0,8);
   function elapsed(ts,now) {
@@ -63,9 +63,28 @@ const BellIsland = (() => {
 
   const delays=[3,7,15,0];
   function preferences(values={}) {
-    return {hover:values?.hover!==false,motion:values?.motion!==false,
+    return {...engine.listPreferences(values),hover:values?.hover!==false,motion:values?.motion!==false,
       delay:delays.includes(values?.delay)?values.delay:7,finish:values?.finish===true,
       island:values?.island!==false,alerts:values?.alerts!==false,titles:values?.titles!==false};
+  }
+
+  // Time away means time since the last manual panel visit. Never observe
+  // global input, foreground apps or the contents of another window.
+  function recap(rows,since,until) {
+    if(!since || until-since<60000) return '';
+    const totals={wait:0,verify:0,done:0,failed:0,busy:0};
+    for(const row of rows) {
+      if(row.muted || !Object.hasOwn(totals,row.state)) continue;
+      if((row.state==='done'||row.state==='failed') && (!row.unread || row.ts<=since || row.ts>until)) continue;
+      totals[row.state]++;
+    }
+    const parts=[];
+    for(const [key,label] of [['wait','待回应'],['verify','待核实'],['done','新完成'],['failed','新异常'],['busy','执行中']]) {
+      if(totals[key]) parts.push(totals[key]+' '+label);
+    }
+    const minutes=Math.floor((until-since)/60000);
+    const age=minutes<60?minutes+' 分钟':minutes<1440?Math.floor(minutes/60)+' 小时':'24 小时以上';
+    return parts.length?'离开 '+age+'   ·   '+parts.join('   '):'';
   }
 
   class State {
@@ -81,6 +100,7 @@ const BellIsland = (() => {
       this.inside=false;
       this.ready=false;
       this.focusId='';
+      this.away=null;
     }
     configure() {
       this.open=true;
@@ -95,7 +115,10 @@ const BellIsland = (() => {
       this.focusId='';
       this.page=0;
       this.detail='';
-      this.due=this.inside || !this.prefs.delay ? 0 : now+this.prefs.delay*1000;
+      this.interact(now);
+    }
+    interact(now) {
+      this.due=!this.open || this.settings || this.inside || !this.prefs.delay ? 0 : now+this.prefs.delay*1000;
     }
     collapse() {
       this.settings=false;
@@ -121,13 +144,14 @@ const BellIsland = (() => {
       this.home=defaultTab(view);
       this.ready=view.all.some(pending);
       // Keep the inspected session in place even if it just left Active.
-      if(this.detail && !view.all.some(r=>r.id===this.detail && (this.tab!=='todo'||pending(r)))) this.detail='';
+      if(this.detail && view.inspected?.id!==this.detail &&
+         !view.all.some(r=>r.id===this.detail && (this.tab!=='todo'||pending(r)))) this.detail='';
       const finished=view.readOnly && this.prefs.finish && view.all.find(r=>
         this.running.has(r.id) && r.state==='done' && r.history.at(-1)?.kind==='task_complete');
       this.running=new Set(view.readOnly ? view.all.filter(r=>r.state==='busy').map(r=>r.id) : []);
       if(this.settings) return false;
       if(finished && !this.open) {
-        this.expand('all',now);
+        this.expand('all',now,true);
         this.focusId=finished.id;
         return true;
       }
@@ -145,16 +169,20 @@ const BellIsland = (() => {
     layout(view,demo,now,maxHeight,islandMode=this.prefs.island) {
       const todo=view.all.filter(pending);
       if(this.settings) {
-        const rows=(demo?2:3)+(islandMode?3:0);
+        const rows=(demo?2:3)+(islandMode?3:0)+3;
         return {open:true,settings:true,demo,count:todo.length,height:113+43*rows};
       }
       if(!this.open) return {open:false,count:todo.length,running:view.all.filter(r=>r.state==='busy').length};
       const compact=this.tab!=='todo';
-      const detail=this.detail && view.all.find(r=>r.id===this.detail);
+      const detail=this.detail && (view.all.find(r=>r.id===this.detail) ||
+        (view.inspected?.id===this.detail && view.inspected));
+      const summary=this.tab==='active' && !detail && !this.automatic && this.away && maxHeight>=250 ?
+        recap(view.all,this.away.since,this.away.until) : '';
+      const extra=summary?34:0;
       const list=detail?[detail]:compact?view[this.tab]:todo;
       const timeline=detail && view.readOnly ? progressLines(detail,now) : [];
       const stride=detail?116+(timeline.length?12+24*timeline.length:0):compact?60:116;
-      const capacity=Math.max(1,Math.min(compact?6:3,Math.floor((maxHeight-112)/stride)));
+      const capacity=Math.max(1,Math.min(compact?this.prefs.limit:3,Math.floor((maxHeight-112-extra)/stride)));
       const pages=Math.max(1,Math.ceil(list.length/capacity));
       if(this.focusId) {
         const i=list.findIndex(r=>r.id===this.focusId);
@@ -164,21 +192,23 @@ const BellIsland = (() => {
       // A single detail card has only one page. Keep the list page for Back.
       if(!detail) this.page=Math.max(0,Math.min(this.page,pages-1));
       const page=detail?0:this.page;
-      const reveal=compact || !!detail || !this.automatic;
+      const reveal=!!detail || !this.automatic;
       const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
         id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
         state:r.state,route:r.route,muted:r.muted,age:elapsed(r.ts,now),
+        unread:r.unread,closable:r.closable && !r.reminder && !r.muted,
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?
           (r.progress.end?'用时 ':'已运行 ')+elapsed(r.progress.start,r.progress.end||now):'',
         input:r.state==='wait' && r.reason.includes('交互'),reason:r.reason
       }));
       const footer=demo || pages>1;
-      const height=54+(rows.length?stride*rows.length:88)+(footer?44:5);
+      const height=54+extra+(rows.length?stride*rows.length:88)+(footer?44:5);
       return {open:this.open,tab:this.tab,detail:!!detail,demo,total:view.all.length,active:view.active.length,count:todo.length,
+        summary,extra,hasSignals:view.hasSignals,
         rows,timeline,stride,page,pages,footer,height};
     }
   }
-  return {State,token,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays};
-})();
+  return {State,token,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays,recap};
+})(typeof module==='undefined' ? AgentBell : require('./engine.js'));
 if(typeof module!=='undefined') module.exports=BellIsland;

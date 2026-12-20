@@ -210,9 +210,23 @@ function run(argv) {
   // A single delivery path per prompt. Hover timers run only while a transition is pending.
   // A separate preferences domain keeps presentation choices out of the osascript host.
   const defaults=testing ? null : $.NSUserDefaults.alloc.initWithSuiteName('app.agentbell.desktop');
-  let saved;
+  let saved,marks;
   if(defaults) {
     try { saved=JSON.parse(ObjC.unwrap(defaults.stringForKey('island'))); } catch {}
+    try { marks=JSON.parse(ObjC.unwrap(defaults.stringForKey('seen'))); } catch {}
+  }
+  const localList=new AgentBell.SessionList(marks);
+  let demoList=new AgentBell.SessionList(),lastClosed=0,viewing=false;
+  let lastSaved=JSON.stringify(marks || []),lastPruned=0;
+  function saveMarks(now) {
+    if(demo || !defaults) return;
+    const data=JSON.stringify(localList.records(now));
+    if(data!==lastSaved) defaults.setObjectForKey($(data),'seen');
+    lastSaved=data;
+    lastPruned=now;
+  }
+  function markSeen(row) {
+    if((demo?demoList:localList).mark(row)) saveMarks(Date.now());
   }
   const sheet=new BellIsland.State(saved), demoResolved=new Set();
   const livePrefs=sheet.prefs;
@@ -259,6 +273,11 @@ function run(argv) {
     } else if(!logs.length && !demo && action==='alerts') {
       alerts=p.alerts=!alerts;
       warning='';
+    } else if(/^(idle|keep|limit)-\d+$/.test(action)) {
+      const [key,value]=action.split('-');
+      if(!AgentBell.windows[key].includes(Number(value))) return;
+      p[key]=Number(value);
+      sheet.page=0;
     } else return;
     saveSettings();
     refresh();
@@ -275,6 +294,17 @@ function run(argv) {
     if(island) island.hide();
   }
   function paintIsland() {
+    const manual=sheet.open && !sheet.settings && !sheet.automatic;
+    if(manual && !viewing) {
+      const until=demo?BellMenu.demoTime:Date.now();
+      sheet.away=demo?{since:until-42*60000,until}:
+        (!logs.length || recent) && lastClosed?{since:lastClosed,until}:null;
+      viewing=true;
+    } else if(!sheet.open && viewing) {
+      lastClosed=Date.now();
+      viewing=false;
+      sheet.away=null;
+    }
     if(!hasIsland()) {hideIsland();return;}
     try {
       if(!island) island=createIslandPanel(target,iconFor,item.button);
@@ -331,7 +361,7 @@ function run(argv) {
       } else if(action==='return' || action==='collapse') {
         if(action==='return' && settingsFromList) {
           sheet.settings=false;
-          sheet.hover(sheet.inside,Date.now());
+          sheet.interact(Date.now());
           paintIsland();
           scheduleIsland();
         }
@@ -345,6 +375,8 @@ function run(argv) {
     if(action==='setup') {sheet.collapse();paintIsland();onboarding();return;}
     if(action==='expand') {showIsland();return;}
     if(action==='active' || action==='all' || action==='todo') {showIsland(action);return;}
+    sheet.interact(Date.now());
+    scheduleIsland();
     if(action==='collapse') sheet.collapse();
     if(action==='back') sheet.detail='';
     if(action==='prev' || action==='next') sheet.page+=action==='next'?1:-1;
@@ -353,10 +385,16 @@ function run(argv) {
       refresh();
       const latest=current.all.find(r=>r.id===row.id);
       // Read-only details stay bound to this log even if another progress record arrived.
-      const inspect=action==='visit' && current.readOnly;
+      const inspect=action==='visit' && current.readOnly && !row.unread && !latest?.unread;
       if(!latest || (!inspect && row.token!==BellIsland.token(latest))) return;
-      if(action==='visit') {
-        if(demo || !latest.route) sheet.detail=row.id;
+      if(action==='file' && latest.closable && !latest.muted && !latest.reminder) {
+        markSeen(latest);
+        refresh();
+      } else if(action==='visit') {
+        if(demo || !latest.route) {
+          sheet.detail=row.id;
+          if(latest.unread) {markSeen(latest);refresh();}
+        }
         else {
           sheet.collapse();
           paintIsland();
@@ -389,6 +427,7 @@ function run(argv) {
     const key=row.id;
     try {
       if(helper(['focus',key]).opened) {
+        if(row.unread) markSeen(row);
         warning=routes[key]?.type==='codex'?'已发送定位请求，请核对 Codex 窗口':'';
         refresh();
         return;
@@ -463,7 +502,7 @@ function run(argv) {
     }
     if(view.all.length) {
       m.addItem($.NSMenuItem.separatorItem);
-      const more=entry(m,'会话操作与历史 · '+view.all.length,null,'clock');
+      const more=entry(m,'会话操作 · '+view.all.length,null,'clock');
       const all=menu();
       for(const row of view.all) addSession(all,row);
       more.enabled=true;
@@ -573,7 +612,12 @@ function run(argv) {
       feed = {sessions:[],note:'读取失败 · 请检查信号文件权限与格式'};
       inbox = new AgentBell.Inbox();
     }
-    current = BellMenu.snapshot(feed,now,inbox,Date.now());
+    if(!demo && (now-lastPruned>=60000 || now<lastPruned)) saveMarks(now);
+    const list=demo?demoList:localList;
+    current = BellMenu.snapshot(feed,now,inbox,Date.now(),{
+      list,selected:!!logs.length && !recent,prefs:sheet.prefs,detail:sheet.detail
+    });
+    const visible=current.inspected?current.all.concat(current.inspected):current.all;
     current.step=step;
     current.readOnly=!!logs.length;
     current.recent=recent;
@@ -585,10 +629,10 @@ function run(argv) {
       }
       let titles=new Map();
       try { if(readTitles) titles=readTitles(); } catch { /* Optional metadata. Keep progress available. */ }
-      BellMenu.nameLogs(current.all.filter(r=>r.source==='codex'),logIds,titles,logAliases);
+      BellMenu.nameLogs(visible.filter(r=>r.source==='codex'),logIds,titles,logAliases);
     } else readTitles=null;
     if(signals && !testing) {
-      const rows=rollouts?current.all.filter(r=>!rollouts.has(r.id)):current.all;
+      const rows=rollouts?visible.filter(r=>!rollouts.has(r.id)):visible;
       const titles=sheet.prefs.titles && rows.length>0;
       if(node && (signals!==routesFor || now-lastSweep>=(titles?12000:60000) || now<lastSweep)) {
         try {routes=helper(titles?['targets','--titles']:['targets']);}
@@ -615,6 +659,9 @@ function run(argv) {
   }
   function switchSource(useDemo, paths = [],useRecent=false) {
     hideIsland();
+    lastClosed=0;
+    viewing=false;
+    demoList=new AgentBell.SessionList();
     sheet.prefs=useDemo ? BellIsland.preferences({island:islandMode}) : livePrefs;
     islandMode=sheet.prefs.island && !menuLaunch;
     demoResolved.clear();
@@ -677,6 +724,7 @@ function run(argv) {
     step = (step+1) % BellMenu.demoButtons.length;
     if (!step) {
       inbox = new AgentBell.Inbox();
+      demoList=new AgentBell.SessionList();
       demoResolved.clear();
     }
     sheet.detail='';
@@ -850,14 +898,21 @@ function run(argv) {
     click('试用模拟会话');
     press('settings');
     press('delay-3');
+    press('idle-5');
+    press('keep-30');
+    press('limit-3');
+    assert(sheet.prefs.idle===5 && sheet.prefs.keep===30 && sheet.prefs.limit===3 && livePrefs.limit===5,'list settings');
+    press('idle-15');
+    press('keep-120');
+    press('limit-5');
     assert(livePrefs.delay===7 && !find('setup'),'demo settings stay isolated');
     press('return');
-    assert(current.title==='3' && current.rows.length===7 && current.counts.interrupted===1,'demo scenes');
+    assert(current.title==='3' && current.rows.length===6 && !current.counts.interrupted,'archived sessions excluded');
     assert(island.panel.visible && !island.panel.keyWindow,'nonactivating demo panel');
     press('all');
-    assert(sheet.tab==='all' && find('visit','6') && find('next'),'interrupted row and paging');
+    assert(sheet.tab==='all' && !find('visit','6') && find('next'),'interrupted session archived, paging preserved');
     press('next');
-    assert(find('visit','5') && find('prev'),'seventh session');
+    assert(find('visit','5') && find('prev'),'sixth visible session');
     press('prev');
     press('todo');
     press('visit','0');
@@ -865,7 +920,11 @@ function run(argv) {
     press('finish');
     assert(!sheet.open && current.counts.wait===0,'auto collapse on last resolution');
     press('expand');
-    assert(sheet.tab==='active' && find('visit','3') && !find('visit','4'),'expand shows active tasks');
+    assert(sheet.tab==='active' && find('visit','3') && find('file','4'),'expand shows unread results');
+    press('visit','4');
+    assert(sheet.detail==='4' && current.inspected && !current.counts.done,'opened result leaves lists and counts');
+    press('back');
+    assert(!find('visit','4'),'read result stays hidden');
     press('advance');
     assert(current.counts.wait===1 && sheet.open,'demo new prompt');
     press('snooze','check');
@@ -902,9 +961,9 @@ function run(argv) {
     click('重置演示');
     assert(!sheet.open && !island.panel.visible && badgeText()==='演示 1' && livePrefs.island,'isolated menu demo');
     pressCat();
-    assert(sheet.tab==='active' && current.active.length===4 && !find('next') && !find('visit','6'),'four active sessions in menu');
+    assert(sheet.tab==='active' && current.active.length===5 && !find('next') && !find('visit','6'),'five active sessions in menu');
     press('all');
-    assert(sheet.tab==='all' && find('next') && find('visit','6'),'all states in menu-only mode');
+    assert(sheet.tab==='all' && find('next') && !find('visit','6'),'all excludes archived in menu-only mode');
     press('next');
     press('visit','5');
     assert(sheet.detail==='5' && find('back'),'menu details on second page');
@@ -919,6 +978,8 @@ function run(argv) {
     press('settings');
     press('return');
     assert(sheet.tab==='all' && find('next') && !islandMode,'settings back to all');
+    press('file','1');
+    assert(!current.counts.verify && current.title==='2' && !find('visit','1'),'archive one uncertain request');
     press('collapse');
     assert(!island.panel.visible,'menu-only leaves notch clear');
     signal('PermissionPrompt');
@@ -942,16 +1003,17 @@ function run(argv) {
     click('仅用菜单栏');
     assert(!island.panel.visible && badgeText()==='0','hide island');
     pressCat();
-    assert(sheet.tab==='active' && !find('visit') && !find('setup'),'history only, no false setup prompt');
+    assert(sheet.tab==='active' && find('visit') && !find('setup'),'unread result on active');
     press('all');
-    assert(find('visit'),'finished session still available');
+    press('file');
+    assert(!current.all.length && !find('setup') && current.hasSignals,'archived without a false setup prompt');
     press('active');
-    assert(!find('visit'),'back to active');
+    assert(!find('visit') && !current.active.length,'no archived items in active');
     pressCat();
     const idleWidth=item.button.bounds.size.width;
     signal('UserPromptSubmit');
     click('立即刷新');
-    assert(badgeText()==='1' && ObjC.unwrap(item.button.toolTip).includes('执行中 1'),'menu shows running count');
+    assert(current.all.length===1 && badgeText()==='1' && ObjC.unwrap(item.button.toolTip).includes('执行中 1'),'new work reappears');
     assert(item.button.bounds.size.width===idleWidth,'single-digit counts keep a stable width');
     pressCat();
     signal('PermissionPrompt');

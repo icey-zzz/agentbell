@@ -6,7 +6,7 @@ const path=require('node:path');
 const os=require('node:os');
 const {spawnSync}=require('node:child_process');
 const {project,adapters}=require('./adapters.cjs');
-const {parse,classify,Inbox}=require('./engine.js');
+const {parse,classify,Inbox,SessionList}=require('./engine.js');
 
 function home(t) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bell-sandbox-'));
@@ -512,7 +512,133 @@ test('Menu-only counts all running sessions, even off-page, independently of att
   assert.equal(menuModel.badge(active,true).text,'1');
   assert.equal(menuModel.badge(active,false,true).text,'演示 15');
 });
-test('Active keeps open requests, recent failures and running tasks, with no per-agent limit',()=>{
+function aggregate() {
+  const list=new SessionList(),inbox=new Inbox(),feed={sessions:[]};
+  const add=(id,kind,dt=0)=>{
+    const events=[event(kind,dt)];
+    feed.sessions.push({source:id.split(':')[0],id,name:'private name',events});
+    return events;
+  };
+  const at=(dt=0,options={})=>menuModel.snapshot(feed,base+dt,inbox,base+dt,{list,...options});
+  return {list,add,at};
+}
+test('Reading a result hides it in every list and count, while the open detail remains readable',()=>{
+  const {list,add,at}=aggregate();
+  const id='codex:0123456789ab',events=add(id,'Stop');
+  const view=at();
+  assert.equal(view.active[0].unread,true);
+  assert.equal(view.title,'');
+  assert.equal(at(3000).active[0].unread,true);
+  assert.ok(list.mark(view.all[0]));
+  const read=at(3100,{detail:id});
+  assert.equal(read.inspected.id,id);
+  assert.equal(read.all.length+read.active.length+read.rows.length+read.counts.done,0);
+  assert.ok(read.hasSignals && !at(3200).inspected);
+  events.push(event('SessionEnd',3500));
+  assert.equal(at(4000).all.length,0);
+  const saved=list.records(base+4000);
+  assert.deepEqual(saved,[[id,'done',base]]);
+  const restored=new SessionList(saved,base+4000);
+  assert.equal(at(5000,{list:restored}).all.length,0);
+  add('claude:0123456789ab','Stop');
+  assert.equal(at(6000,{list:restored}).all.length,1);
+  events.push(event('UserPromptSubmit',6500));
+  assert.equal(at(7000,{list:restored}).counts.busy,1);
+  events.push(event('Stop',7500));
+  assert.equal(at(8000,{list:restored}).counts.done,2);
+  assert.deepEqual(restored.records(base+86400000),[]);
+});
+test('The list only persists validated pseudonyms, outcomes and timestamps',()=>{
+  const {add,list,at}=aggregate();
+  add('project/private','Stop');
+  list.mark(at().all[0]);
+  assert.deepEqual(list.records(base),[]);
+  const malformed=[null,{},['codex:123456789abc','wait',base],['name','done',base],
+    ['codex:123456789abc','done',base+90000],['codex:123456789abc','done',base-86400000]];
+  assert.deepEqual(new SessionList(malformed,base).records(base),[]);
+});
+test('Hidden requests do not mask new prompts, concurrent requests or another tool result',()=>{
+  const {list,add,at}=aggregate();
+  const events=add('claude:0123456789ab','PermissionRequest');
+  assert.ok(list.mark(at().active[0]));
+  assert.equal(at(1).all.length,0);
+  events.push(event('PermissionPrompt',10));
+  const next=at(20);
+  assert.deepEqual(next.added,['claude:0123456789ab']);
+  assert.equal(list.mark(next.active[0]),false);
+  events.push(event('PostToolUse',50));
+  assert.equal(at(60).counts.busy,1);
+  events.push(event('PermissionRequest',70),event('PermissionRequest',80));
+  const multiple=at(100).active[0];
+  assert.equal(multiple.pending.length,2);
+  assert.equal(list.mark(multiple),false);
+  assert.equal(at(86399999).counts.verify,1);
+});
+test('Expiry follows display settings, without treating quiet tasks or cleanup as new results',()=>{
+  const {add,at,list}=aggregate();
+  const quiet=add('codex:a','UserPromptSubmit');
+  add('claude:b','Stop');
+  add('claude:c','SessionEnd');
+  add('claude:d','Interrupt');
+  add('gemini:e','StopFailure');
+  add('codex:f','PermissionRequest');
+  assert.equal(at().all.length,4);
+  const opts={prefs:{idle:5,keep:30}};
+  assert.equal(at(299999,opts).counts.unknown,1);
+  assert.equal(at(300000,opts).counts.unknown,0);
+  assert.equal(at(899999).counts.unknown,1);
+  assert.equal(at(900000).counts.unknown,0);
+  quiet.push(event('PreToolUse',900100));
+  assert.equal(at(901000).counts.busy,1);
+  assert.equal(at(1799999,opts).counts.done,1);
+  assert.equal(at(1800000,opts).counts.done,0);
+  assert.equal(at(7199999).counts.done,1);
+  assert.equal(at(7200000).counts.done,0);
+  const late=at(86399999);
+  assert.equal(late.title,'2');
+  assert.ok(list.mark(late.all.find(r=>r.state==='failed')));
+  assert.equal(at(86399999).title,'1');
+  assert.equal(at(86400000).all.length,0);
+});
+test('Explicit log selection does not expose archived peers or miss a child still working',()=>{
+  const {add,at}=aggregate();
+  add('codex:log','Interrupt');
+  add('claude:peer','Interrupt');
+  const work=add('claude:child','SubagentStart');
+  work.push(event('Stop',50));
+  assert.equal(at(100).counts.busy,1);
+  assert.equal(at(100,{selected:true}).counts.interrupted,1);
+  work.push(event('SubagentStop',200));
+  const ended=at(250).active[0];
+  assert.equal(ended.state,'done');
+  assert.equal(ended.ts,base+200);
+});
+test('Recap uses visible sessions and terminal events since the previous manual visit',()=>{
+  const {add,list,at}=aggregate();
+  add('claude:a','PermissionPrompt',-5000);
+  add('codex:b','Stop',-70000);
+  add('codex:c','Stop',-3000);
+  add('gemini:d','StopFailure',-1000);
+  add('antigravity:e','PreInvocation');
+  const view=at();
+  assert.equal(island.recap(view.all,0,base),'');
+  assert.equal(island.recap(view.all,base-59000,base),'');
+  const since=base-60000;
+  assert.equal(island.recap(view.all,since,base),'离开 1 分钟   ·   1 待回应   1 新完成   1 新异常   1 执行中');
+  list.mark(view.all.find(r=>r.id==='codex:c'));
+  assert.ok(!island.recap(at().all,since,base).includes('新完成'));
+  for(const limit of [3,5,8]){
+    const sheet=new island.State({limit});
+    sheet.expand('active',base);
+    sheet.away={since,until:base};
+    const layout=sheet.layout(view,false,base,800);
+    assert.ok(layout.summary && layout.rows.length<=limit);
+    assert.ok(sheet.layout(view,false,base,335).height<=335);
+    sheet.expand('todo',base,true);
+    assert.ok(!sheet.layout(view,false,base,800).summary);
+  }
+});
+test('Active keeps open requests, failures and running tasks, with no per-agent limit',()=>{
   const {add,update,sheet}=harness();
   add('done','Stop');
   add('stopped','Interrupt');
@@ -525,7 +651,7 @@ test('Active keeps open requests, recent failures and running tasks, with no per
   const first=update(0,false);
   assert.equal(first.layout.active,17);
   assert.equal(first.layout.total,20);
-  assert.equal(first.layout.pages,3);
+  assert.equal(first.layout.pages,4);
   assert.deepEqual(first.layout.rows.slice(0,3).map(r=>r.id),['explicit','request','failed']);
   sheet.page=2;
   assert.equal(update(120000,false).layout.rows.length,5);
@@ -536,11 +662,11 @@ test('Active keeps open requests, recent failures and running tasks, with no per
   assert.equal(quiet.view.counts.unknown,15);
   assert.equal(update(1799999).view.active.length,3);
   const later=update(1800000);
-  assert.equal(later.view.title,'2');
-  assert.equal(later.view.active.length,2);
+  assert.equal(later.view.title,'3');
+  assert.equal(later.view.active.length,3);
   assert.equal(later.view.counts.failed,1);
   assert.equal(later.view.all.length,20);
-  assert.equal(update(86399999).view.active.length,2);
+  assert.equal(update(86399999).view.active.length,3);
   assert.equal(update(86400000).layout.total,0);
 });
 test('Active follows resolution, mute, snooze and fresh work without replaying a notification',()=>{
@@ -884,7 +1010,7 @@ test('All pages are reachable from the menu and inspecting a card preserves its 
   sheet.expand('all',base);
   sheet.page=3;
   const last=update().layout;
-  assert.equal(last.rows.length,1);
+  assert.equal(last.rows.length,4);
   assert.equal(last.total,19);
   sheet.detail=last.rows[0].id;
   const detail=update().layout;
@@ -897,7 +1023,8 @@ test('All pages are reachable from the menu and inspecting a card preserves its 
 test('Preferences ignore unrecognized data and survive source changes',()=>{
   const sheet=new island.State({delay:15,hover:false,motion:false,finish:true,secret:'ignore'});
   sheet.reset();
-  assert.deepEqual(sheet.prefs,{delay:15,hover:false,motion:false,finish:true,island:true,alerts:true,titles:true});
+  assert.deepEqual(sheet.prefs,{delay:15,hover:false,motion:false,finish:true,island:true,alerts:true,titles:true,
+    idle:15,keep:120,limit:5});
   assert.equal(island.preferences({titles:false}).titles,false);
   assert.deepEqual(island.preferences({delay:-10,hover:'no',finish:'yes'}),island.preferences());
   sheet.hover(true,base);

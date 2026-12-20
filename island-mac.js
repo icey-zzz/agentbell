@@ -109,21 +109,30 @@ function createIslandPanel(target,iconFor,statusButton) {
     if(pad) box(20,top,size,size,11,r.source==='antigravity'?0xf2f5ff:bg);
     if(!picture(r.source,20+pad,top+pad,size-2*pad))
       label(provider.mark,20,top+(slim?4:6),size,slim?21:23,fg,0.2,center);
-    const state=r.muted || (r.state==='wait'?(r.input?'等待你回应':'等待工具授权'):BellMenu.names[r.state]);
-    const title=label(r.name,76,top-1,slim?194:246,slim?14:16,white,0.32);
+    const state=r.muted || (r.unread?(r.state==='done'?'已完成 · 未读':'异常 · 未读'):
+      r.state==='wait'?(r.input?'等待你回应':'等待工具授权'):BellMenu.names[r.state]);
+    const tone=r.muted?gray:r.unread && r.state==='done'?0x76baff:status[r.state];
+    const quick=slim && r.closable;
+    const title=label(r.name,76,top-1,slim?162:246,slim?14:16,white,0.32);
     if(r.short) title.toolTip=r.name;
     const sub=top+(slim?19:23);
     const source=r.short ? provider.name+' · '+r.short : provider.name;
     const providerLabel=label(source+'  ·',76,sub,180,12,gray);
     const offset=Math.ceil(providerLabel.fittingSize.width)+3;
-    label(state,76+offset,sub,122,12,r.muted?gray:status[r.state],0.15);
+    label(state,76+offset,sub,122,12,tone,0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
-    label(ageText,slim?274:330,top+(slim?8:1),slim?92:140,12,gray,0,right);
-    const visit=v.readOnly?'查看进度':v.demo?'模拟定位':r.route?'回到会话  ↗':'手动定位';
+    label(ageText,slim?239:330,top+1,slim?92:140,12,gray,0,right);
+    const visit=v.readOnly?'查看进度':v.demo?'模拟定位':r.route?'回到会话  ↗':r.unread?'查看详情':'手动定位';
     if(slim) {
+      if(quick) {
+        const hint=r.unread?'标为已读并收起':'归档本次记录，不改变授权状态';
+        glyph(r.unread?'checkmark.circle':'archivebox',344,top+8,18,18,gray,hint);
+        button('file','',336,top,34,36,r,null,white,13,hint);
+      }
       button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
     } else if(v.detail) {
-      label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
+      label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:
+        r.state==='done'||r.state==='failed'?r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
       if(v.timeline.length) {
         line(y+92);
         v.timeline.forEach((entry,i)=>{
@@ -199,6 +208,17 @@ function createIslandPanel(target,iconFor,statusButton) {
         BellIsland.delays.indexOf(p.delay),y+86,52);
     }
     const footer=v.height-60;
+    const y=footer-134;
+    function choices(key,labels,top,w) {
+      const values=AgentBell.windows[key];
+      options(labels,values.map(n=>key+'-'+n),values.indexOf(p[key]),top,w);
+    }
+    setting('clock','空闲后隐藏',y);
+    choices('idle',['5 分钟','15 分钟','30 分钟','1 小时'],y,62);
+    setting('checkmark.circle','未读结果保留',y+43);
+    choices('keep',['30 分钟','2 小时','24 小时'],y+43,72);
+    setting('list.bullet','每页最多显示',y+86);
+    choices('limit',['3 条','5 条','8 条'],y+86,72);
     line(footer);
     const source=v.demo?'模拟会话':controls.recent?'近 24 小时 · 只读':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+19,286,13,gray);
@@ -302,26 +322,32 @@ function createIslandPanel(target,iconFor,statusButton) {
       b.toolTip=hint;
       if(selected) box(x+12,48,width-24,2,1,white);
     }
-    tab('active','活跃  '+v.active,8,80,'执行中、未解决的请求和近 30 分钟的异常，暂时隐藏已静音的会话');
+    tab('active','活跃  '+v.active,8,80,'执行中、未解决的请求、未读结果和异常');
     tab('todo','待处理  '+v.count,88,94,'明确的交互提示和到期提醒');
-    tab('all','全部  '+v.total,182,80,'近 24 小时的所有会话，含已结束、中断、静音和状态未知的会话');
+    tab('all','全部  '+v.total,182,80,'当前会话，包括暂时空闲和静音的会话');
     if(view.canDiscover) {
       if(v.readOnly) label('只读',268,14,48,12,gray,0.25,right);
       const recent=button('recent','汇总近 24 小时',330,9,140,30,null,fill,white,12);
       recent.toolTip='只读查看近期 Codex 日志和已接入的助手，切换后暂停桌面提醒';
     } else if(v.readOnly) label(view.recent?'近 24 小时 · 只读':'只读进度',310,14,160,12,gray,0.25,right);
     if(v.demo) label('演示模式',340,14,130,12,amber,0.25,right);
+    if(v.summary) {
+      box(20,56,452,28,8,0x182333);
+      const recap=label(v.summary,30,61,432,12,0xb7d7ff,0.18);
+      recap.toolTip=v.summary;
+    }
     if(!v.rows.length) {
-      const message=!v.total?(v.readOnly?'等待会话进度':'等待接入'):
+      const message=!v.total?(v.hasSignals?'暂时没有新任务':v.readOnly?'等待会话进度':'等待接入'):
         v.tab==='active'?'暂时没有活跃会话':'暂时没有需要回应的会话';
       label(message,20,73,452,15,white,0.25,center);
       if(v.total) button('all','查看全部 '+v.total+' 个会话',156,103,180,28);
+      else if(v.hasSignals) label('收到新进度后，会话会自动出现',20,105,452,12,gray,0,center);
       else if(v.readOnly) label('近 24 小时未读到有效的轮次信号',20,105,452,12,gray,0,center);
       else button('setup','接入与诊断',174,103,144,28);
     }
     v.rows.forEach((row,i)=>{
-      if(i) line(54+i*v.stride);
-      drawRow(row,54+i*v.stride,v);
+      if(i) line(54+v.extra+i*v.stride);
+      drawRow(row,54+v.extra+i*v.stride,v);
     });
     if(v.footer) {
       line(v.height-41);
