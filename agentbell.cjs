@@ -18,7 +18,9 @@ function main(args) {
     return;
   }
   if(action==='recent' && json) {
-    console.log(JSON.stringify(require('./current.cjs').recent()));
+    const hidden=new Set();
+    const files=require('./current.cjs').recent(process.env,Date.now(),hidden);
+    console.log(JSON.stringify(args.includes('--with-hidden-keys')?{files,hidden:[...hidden]}:files));
     return;
   }
   if(action==='targets') {
@@ -59,7 +61,7 @@ function main(args) {
   const {changed,added,removed}=change;
   const notes={
     gemini:'仅适用于 Gemini CLI。按 Esc 后宿主可能不发送取消事件。',
-    antigravity:'全局配置由 IDE、App 和 CLI 共用。独立显示子任务，不推测审批。',
+    antigravity:'全局配置由 IDE、App 和 CLI 共用。隐藏已识别的子任务，不推测审批。',
     pi:'写入一个 Pi 扩展。Pi 1.10+ 请在接入或卸载后 /reload。不会替你回答问题。',
     'gemini-app':'实验性。仅观察正在运行的 Gemini 是否显示停止按钮，需手动允许 macOS 辅助功能。不会读取聊天正文或保存窗口内容。',
     trae:'请在 TRAE 中启用全局 Hook，避免同时导入相同的 Claude Hook。',

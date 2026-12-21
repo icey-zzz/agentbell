@@ -208,6 +208,10 @@ async function refresh() {
         const file=h.getFile?await h.getFile():h;
         const offset=Math.max(0,file.size-2*1024*1024);
         let raw=await file.slice(offset).text();
+        if(AgentBell.childHeader(offset ? await file.slice(0,128*1024).text() : raw)) {
+          readable=true;
+          continue;
+        }
         if(offset){
           messages.add('只分析文件末尾 2 MiB，较早的事件可能缺失。');
           const br=raw.indexOf('\n');
@@ -218,6 +222,7 @@ async function refresh() {
         if(!groups.size) messages.add('文件 '+(i+1)+' 暂无可识别的状态事件。');
         if(skipped || partial) messages.add('遇到损坏或未写完的记录，以下状态仅供参考。');
         for(const [key,events] of groups) {
+          if(events.some(e=>e.child)) continue;
           const rollout=key==='rollout';
           if(rollout) messages.add('普通 Codex 日志缺少授权事件，仅供查看轮次进度。');
           const id=i+'-'+key;

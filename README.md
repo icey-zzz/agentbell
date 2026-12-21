@@ -32,7 +32,7 @@ Before screen sharing, turn off **显示会话标题** in the gear menu to hide 
 
 In the menu bar or island, choose **回到会话 ↗** on the right to go directly to the matching session. Click its name or elapsed time for the local timeline, which also offers a return button. If no target can be verified, the action stays **查看进度**. The timeline shows the turn's start, latest progress and elapsed time. An interruption or end freezes the duration until the next turn. A missing start leaves the duration unavailable.
 
-The initial read covers up to the last 16 MiB. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the **⋯** menu.
+The first poll reads up to the last 16 MiB for progress. Later polls read complete appended records. A missing turn boundary can leave the state unavailable. Without a thread ID, choose a Codex log manually from the **⋯** menu.
 
 Pick one to eight logs with **选择 Codex 日志…**. In the **⋯** menu, **同时显示其他助手（只读）** adds connected non-Codex agents alongside the selected Codex sessions. Codex hooks are excluded to prevent duplicates. This view suppresses approval alerts and switches windows only on an explicit return click. **仅看所选 Codex 会话** hides the other agents. Switching sources also resets this option. Use **返回本地信号** for normal hook notifications.
 
@@ -52,7 +52,9 @@ You can also use **设置… → 常驻显示**. Your choice stays on this Mac a
 
 ### See active work first
 
-When you open the menu bar or top panel, local hooks and recent sessions start on **活跃** (Active). Manually selected logs and `--current` still open on your selection.
+When you open the menu bar or top panel, local hooks and recent sessions start on **活跃** (Active). Manually selected logs and `--current` stay scoped to your selection.
+
+AgentBell hides sessions marked as subtasks, including Codex Guardian reviews, other Codex subagents and Antigravity child conversations. They have no separate cards, counts or alerts. A parent session still uses subagent start and stop events to track progress. Branches you create stay visible. AgentBell never infers session type from a title.
 
 - **活跃** prioritizes unresolved requests, failures, running tasks and unread results. Muted sessions stay hidden. Unresolved requests remain visible for up to 24 hours, even after their status changes to verification.
 - **待处理** shows explicit prompts and due reminders. Automatic prompt cards still open here.
@@ -72,11 +74,11 @@ For read and archive marks, macOS preferences store only a pseudonymous session 
 
 Choose **汇总近 24 小时** in either panel or run `./AgentBell.command --recent --menu` (macOS, Node.js 22+). The current-thread and manual selection modes stay scoped to their logs until you switch.
 
-Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It reads at most the last 16 MiB of each on first load and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours. When both sources cover one thread, the panel compares turn identifiers and timestamps so stale progress does not mask a newer stop or permission request. Late signals can still be ambiguous when turn IDs are missing.
+Every 12 seconds the recent view checks the local Codex sessions tree for recently modified, uniquely identified rollouts owned by your account. It checks the first line within the first 128 KiB for subagent metadata, reads up to the last 16 MiB for progress and checks for appended records every three seconds. Cards combine these logs with connected hook feeds, deduplicate matching Codex sessions and require a valid event within 24 hours. When both sources cover one thread, the panel compares turn identifiers and timestamps so stale progress does not mask a newer stop or permission request. Late signals can still be ambiguous when turn IDs are missing.
 
 This local view is read-only. You can explicitly return to verified sessions without entering commands or answering prompts. To resume hook notifications, choose **⋯ → 返回本地信号**.
 
-Returning from recent, current or selected Codex logs requires Node.js. AgentBell checks for a unique original file in the local sessions tree and verifies the first metadata record within the first 128 KiB. It retains no raw record. A matching terminal locator takes precedence. A verified Codex Desktop main thread needs no hook. The file identity and destination are checked again on click. Subagents, external copies and unverifiable logs keep the local timeline.
+Returning from recent, current or selected Codex logs requires Node.js. AgentBell checks for a unique original file in the local sessions tree and verifies the first metadata record within the first 128 KiB. It retains no raw record. A matching terminal locator takes precedence. A verified Codex Desktop main thread needs no hook. The file identity and destination are checked again on click. External copies and unverifiable logs can show progress only.
 
 ## Top panel and settings
 
@@ -97,7 +99,7 @@ Returning from recent, current or selected Codex logs requires Node.js. AgentBel
 | Codex | Local permission requests, tool activity, turn boundaries and subagents | An authorization request may be reviewed automatically. AgentBell flags it for verification. |
 | Claude Code | Tool and subagent events, explicit permission prompts, interaction dialogs and failures | Some prompt notifications arrive after an idle delay. |
 | [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | Tool permission prompts, tool outcomes, context compression and turn boundaries | CLI only. Canceling a prompt can leave it unresolved until the next signal. |
-| [Antigravity](https://antigravity.google/docs/hooks/) · experimental | App, IDE and CLI when identifiable, separate subagent rows, background work, limits and errors | No dedicated approval event. Desktop return is app-level only. |
+| [Antigravity](https://antigravity.google/docs/hooks/) · experimental | App, IDE and CLI when identifiable, background work, limits and errors | No dedicated approval event. Desktop return is app-level only. |
 | [Pi](https://docs.pi.dev/latest/extensions) · 1.10 | Named sessions, blocking UI prompts, tools and final settlement after retries | Requires an extension. Early `agent_end` does not close a turn. |
 | [TRAE / TRAE CN](https://docs.trae.cn/ide_hook-configuration-reference?lang=zh) | Permissions, questions, document review and browser interaction | Separate IDE configurations. Some notifications lack a tool ID. |
 | Gemini for Mac · experimental | One running row while a generation control is visible | Off by default. No conversation names, completion, history or approvals. |
@@ -171,14 +173,14 @@ With the top panel visible, the menu bar badge counts active sessions in the fir
 - **[Codex](https://developers.openai.com/codex/hooks/)** — local command hooks. Permission signals can precede automatic review. Some browser approvals and interactive questions are [missing from the hook stream](https://github.com/openai/codex/issues/62039). Manually selected rollout files cannot detect approvals.
 - **[Claude Code](https://code.claude.com/docs/en/hooks)** — uses permission and input notifications, tool results, subagent and failure events. Normal idle notifications are ignored. The host may delay a prompt while you type.
 - **Gemini CLI** — Gemini CLI 0.74.1 did not report an immediate resolution when we pressed Esc. If this happens, the alert drops to verification after two minutes. An associated result, a new turn or an end signal can clear the request. Use the dismiss action to silence it sooner.
-- **Antigravity** — each conversation has its own row, including subagents. A model response can be followed by more work. A normal `Stop` with `fullyIdle: false` keeps the row running. Only the CLI can use terminal routes. We verified configuration loading in the CLI and tested event handling with synthetic inputs.
+- **Antigravity** — a model response can be followed by more work. A normal `Stop` with `fullyIdle: false` keeps the row running. Only the CLI can use terminal routes. We verified configuration loading in the CLI and tested event handling with synthetic inputs.
 - **Return routes** — a connected Orca terminal, an exact iTerm2 session GUID (macOS Automation permission may be required), or an experimental local Codex thread link after checking its transcript filename. Delivery of a URL does not guarantee selection. Missing, ambiguous or expired targets require manual lookup. No typing, approvals or task launches.
 
-The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected hook sources. Gemini desktop activity stays in the native panel. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. Except for `--current`, each reader processes at most the last 2 MiB per file. Truncation or missing or out-of-order events can affect the inferred state.
+The browser accepts up to eight selected JSONL files. Choose `~/.agentbell/signals.jsonl` for all connected hook sources. Gemini desktop activity stays in the native panel. Browsers with file handles can refresh every three seconds. Otherwise reopen the file for a new snapshot. Browser alerts are opt-in and navigate within the page. Only the Mac menu can use private return targets. The browser and manual log picker read up to the last 2 MiB per file for progress. For larger files, they also check the first line for subagent metadata. Truncation or missing or out-of-order events can affect the inferred state.
 
 ## Privacy and development
 
-The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. Generic feeds include the public adapter slug. Antigravity can also include the surface and a subagent flag. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
+The v2 feed contains a source, timestamp, normalized event, confidence and truncated hashes of identifiers. Generic feeds include the public adapter slug. Antigravity can include the surface. Codex and Antigravity can include a subagent flag. The reader accepts v1 as Codex. Neither the collector nor the view saves message text, command arguments or tool results. The hook receives host JSON in memory. Hashes are linkable. Keep local files private.
 
 Under `~/.agentbell`, private target files hold session IDs for name lookups, hashed project directory identifiers, explicit Claude and Pi names when supplied, return identifiers and optional labels. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
 

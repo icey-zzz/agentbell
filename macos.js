@@ -40,12 +40,23 @@ function createReader(path, logName = '', follow = false, decodeIndex = null) {
 
     const identity=String(attrs.fileSystemFileNumber);
     const append=follow && feed && inode===identity && size>cursor && size-cursor<=limit;
+    if(append && feed.child) return feed;
     const fd = $.NSFileHandle.fileHandleForReadingAtPath(path);
     if (!ObjC.unwrap(fd)) throw Error('Could not open feed');
     let data;
     try {
       // Include a byte of look-behind so a line at the exact boundary is retained.
       const off = append ? cursor : Math.max(0,size-limit-1);
+      if(logName && !append && off>0) {
+        const head=fd.readDataOfLength(128*1024);
+        const lf=$('\n').dataUsingEncoding($.NSUTF8StringEncoding);
+        const end=head.rangeOfDataOptionsRange(lf,0,$.NSMakeRange(0,head.length));
+        if(end.length && AgentBell.childHeader(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(
+          head.subdataWithRange($.NSMakeRange(0,Number(end.location)+1)),$.NSUTF8StringEncoding)))) {
+          key=stamp;
+          return feed={sessions:[],note:'',child:true};
+        }
+      }
       fd.seekToFileOffset(off);
       data = fd.readDataOfLength(size-off);
       if (Number(data.length) !== size-off) throw Error('File changed during read');
@@ -588,14 +599,18 @@ function run(argv) {
   }
   // Reuse each rollout's incremental reader. Rediscover newly created logs
   // less often than we poll open sessions. Keep paths in memory only.
-  let recentReaders=new Map(),scanAt=0;
+  let recentReaders=new Map(),hiddenLogs=new Set(),scanAt=0;
   function readRecent() {
     const now=Date.now();
     if(now>=scanAt || now<scanAt-12000) {
       const next=new Map();
       let files;
-      try {files=helper(['recent']);}
-      catch {return {sessions:[],note:'近期 Codex 日志读取失败，仍显示已接入的助手'};}
+      try {
+        const scan=helper(['recent','--with-hidden-keys']);
+        files=scan.files;
+        hiddenLogs=new Set(scan.hidden);
+      }
+      catch {return {sessions:[],hidden:hiddenLogs,note:'近期 Codex 日志读取失败，仍显示已接入的助手'};}
       for(const {key,file} of files) {
         const id=BellMenu.logThread(file,codexHome);
         if(!id || !/^codex:[a-f0-9]{12}$/.test(key)) continue;
@@ -616,12 +631,13 @@ function run(argv) {
     for(const [key,reader] of recentReaders) {
       try {
         const feed=reader.read();
+        if(feed.child) {hiddenLogs.add(key);continue;}
         if(feed.note) missed++;
         const log=feed.sessions[0];
         if(log) sessions.push({...log,name:'会话 · '+key.slice(6,14)});
       } catch {missed++;}
     }
-    return {sessions,note:missed?missed+' 份日志进度不完整':''};
+    return {sessions,hidden:hiddenLogs,note:missed?missed+' 份日志进度不完整':''};
   }
   let desktopCheck=0,desktopEnabled=false,geminiSince=0;
   const desktopFile=ObjC.unwrap($.NSHomeDirectory())+'/.agentbell/gemini-desktop.json';
@@ -745,6 +761,7 @@ function run(argv) {
     demo = useDemo;
     recent=peers=useRecent;
     recentReaders.clear();
+    hiddenLogs.clear();
     scanAt=0;
     routesFor=null;
     routeScope='';
@@ -1203,9 +1220,22 @@ function run(argv) {
       const head=JSON.stringify({type:'session_meta',payload:{id,source:'vscode',originator:'Codex Desktop'}});
       assert($.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir,true,$({}),null),'temporary sessions');
       assert($(head+'\n'+log+'\n').writeToFileAtomicallyEncodingError(file,true,$.NSUTF8StringEncoding,null),'synthetic desktop metadata');
+      const childId=id.replace(/c$/,'d'),childFile=file.replace(id,childId);
+      const childHead=JSON.stringify({type:'session_meta',payload:{id:childId,source:{subagent:{other:'guardian'}},parent_thread_id:id}});
+      assert($(childHead+'\n'+log+'\n').writeToFileAtomicallyEncodingError(childFile,true,$.NSUTF8StringEncoding,null),'synthetic child');
+      const childReader=createReader(childFile,'child',true);
+      assert(!childReader().sessions.length,'no selected child');
+      const childHandle=$.NSFileHandle.fileHandleForWritingAtPath(childFile);
+      try {childHandle.seekToEndOfFile;childHandle.writeData($(done+'\n').dataUsingEncoding($.NSUTF8StringEncoding));}
+      finally {childHandle.closeFile;}
+      assert(!childReader().sessions.length,'child remains hidden after an append');
+      const big=childHead+'\n'+'x'.repeat(2*1024*1024)+'\n'+log+'\n';
+      assert($(big).writeToFileAtomicallyEncodingError(childFile,true,$.NSUTF8StringEncoding,null),'large child');
+      assert(!createReader(childFile,'child')().sessions.length,'selected child header outside tail');
       click('立即刷新');
       pressCat();
       const key='codex:'+turnKey(id);
+      assert(!current.all.some(r=>r.id==='codex:'+turnKey(childId)),'no child in recent list');
       assert(find('progress',key) && ObjC.unwrap(find('visit',key).title).includes('回到会话'),'direct return in recent menu');
       press('progress',key);
       assert(sheet.detail===key && find('visit',key) && find('back'),'timeline keeps its return action');

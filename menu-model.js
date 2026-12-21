@@ -16,6 +16,7 @@ const BellMenu = ((engine, examples) => {
   }
 
   function decode(text, truncated = false, logName = '') {
+    if(logName && engine.childHeader(text)) return {sessions:[],note:'',child:true};
     const {groups, skipped, partial} = engine.parse(text);
     // The dedicated feed accepts only hook events. Explicitly chosen logs accept only rollouts.
     const sessions = [];
@@ -24,7 +25,7 @@ const BellMenu = ((engine, examples) => {
         if (id === 'rollout') sessions.push({id:logName, source:'codex', name:logName, events});
         continue;
       }
-      if (id === 'rollout') continue;
+      if (id === 'rollout' || events.some(e=>e.child)) continue;
       const label = events.at(-1).label || '会话';
       sessions.push({id, source:events[0].source, name:label+' · '+id.split(':').pop().slice(0,8), events});
     }
@@ -39,6 +40,7 @@ const BellMenu = ((engine, examples) => {
   // Only normalized progress metadata survives each refresh.
   function followTurn(previous, text, name, truncated) {
     const feed=decode(text,false,name);
+    if(feed.child) return feed;
     const events=previous.concat(feed.sessions[0]?.events || []);
     let start=events.length-1;
     while(start>=0 && events[start].kind!=='task_started') start--;
@@ -130,7 +132,7 @@ const BellMenu = ((engine, examples) => {
     const sessions=logs.sessions.slice();
     const index=new Map(sessions.map((log,i)=>[log.id,i]));
     for(const s of signals.sessions) {
-      if(s.source==='codex' && !recent) continue;
+      if(s.source==='codex' && (!recent || logs.hidden?.has(s.id))) continue;
       const i=index.get(s.id);
       if(i===undefined || s.source!=='codex') sessions.push(s);
       else sessions[i]={...sessions[i],hooks:s.events};

@@ -968,6 +968,65 @@ test('Recent discovery skips old, linked and ambiguous rollouts and shares the C
   assert.deepEqual(recent(env),[]);
 });
 
+test('Recent discovery hides Guardian and spawned workers, keeps user forks and masks matching hooks',t=>{
+  const {dir,cli}=home(t);
+  const folder=path.join(dir,'.codex','sessions','2026','01','12');
+  fs.mkdirSync(folder,{recursive:true});
+  const write=(n,extra)=>{
+    const id='22225678-1234-7123-8123-123456789ab'+n;
+    const file=path.join(folder,'rollout-2026-01-12T10-00-00-'+id+'.jsonl');
+    const payload={id,source:'vscode',originator:'Codex Desktop',...extra};
+    fs.writeFileSync(file,JSON.stringify({type:'session_meta',payload})+'\n');
+    const signal=project({session_id:id,hook_event_name:'PermissionRequest'},base);
+    return {id,file,key:'codex:'+signal.session,signal};
+  };
+  const main=write(0,{thread_source:'user',forked_from_id:'earlier',title:'Guardian review'});
+  const guardian=write(1,{source:{subagent:{other:'guardian'}},parent_thread_id:main.id});
+  const worker=write(2,{thread_source:'subagent',agent_nickname:'worker'});
+  const cliLog=write(3,{source:'cli'});
+  const scan=cli(['recent','--with-hidden-keys']);
+  assert.deepEqual(scan.files,cli(['recent']));
+  assert.deepEqual(scan.files.map(x=>x.file).sort(),[main.file,cliLog.file].sort());
+  assert.deepEqual(scan.hidden.sort(),[guardian.key,worker.key].sort());
+  assert.doesNotMatch(JSON.stringify(scan),new RegExp(guardian.id+'|'+worker.id));
+  const signals=menuModel.decode([worker.signal,guardian.signal,
+    {...worker.signal,kind:'UserPromptSubmit',source:'claude'}].map(e=>JSON.stringify(e)).join('\n'));
+  const merged=menuModel.withPeers({sessions:[],hidden:new Set(scan.hidden)},signals,true);
+  const view=menuModel.snapshot(merged,base,new Inbox());
+  assert.deepEqual(view.all.map(r=>r.source),['claude']);
+  assert.equal(view.counts.busy,1);
+  assert.equal(view.title,'');
+});
+
+test('Selected rollouts hide explicit children without guessing from titles or message contents',()=>{
+  const start=JSON.stringify({type:'event_msg',timestamp:new Date(base),payload:{type:'task_started'}});
+  const log=p=>JSON.stringify({type:'session_meta',payload:p})+'\n'+start+'\n';
+  for(const p of [{source:{subagent:{other:'guardian'}}},{parent_thread_id:'root'},{agent_role:'worker'},
+    {thread_source:'guardian_review'},{source:{subagent:{thread_spawn:{}}}}]) {
+    assert.equal(menuModel.decode(log(p),false,'log').sessions.length,0);
+    assert.equal(menuModel.followTurn([],log(p),'log',false).sessions.length,0);
+  }
+  assert.equal(menuModel.decode(log({forked_from_id:'root',thread_source:'user'}),false,'Guardian review').sessions.length,1);
+  assert.equal(menuModel.decode(start+'\n'+log({agent_role:'worker'}),false,'log').sessions.length,1);
+});
+
+test('Codex child hooks stay hidden for the entire session while parent lifecycle events still count',()=>{
+  const emit=(session_id,hook_event_name,other={})=>project({session_id,hook_event_name,...other},base);
+  const first=emit('worker','UserPromptSubmit',{parent_thread_id:'private-parent',thread_source:'subagent'});
+  assert.equal(first.child,true);
+  assert.doesNotMatch(JSON.stringify(first),/private-parent/);
+  const entries=[first,emit('worker','PermissionRequest'),emit('review','Stop',{thread_source:'guardian_review'}),
+    emit('main','UserPromptSubmit'),emit('main','SubagentStart',{agent_id:'worker',agent_role:'worker'}),emit('main','Stop')];
+  const snapshot=()=>menuModel.snapshot(menuModel.decode(entries.map(e=>JSON.stringify(e)).join('\n')),base,new Inbox());
+  const view=snapshot();
+  assert.equal(view.all.length,1);
+  assert.equal(view.counts.busy,1);
+  assert.equal(view.counts.done,0);
+  assert.equal(view.counts.verify,0);
+  entries.push(emit('main','SubagentStop',{agent_id:'worker'}));
+  assert.equal(snapshot().counts.done,1);
+});
+
 test('Only dated Codex home rollouts can match titles, always by full ID',()=>{
   const id='12345678-1234-7123-8123-123456789abc';
   const home='/example/.codex';
@@ -1556,10 +1615,13 @@ test('Antigravity reports surface and child metadata without raw ancestry or pre
   const meta={transcriptPath:'/hidden/antigravity-ide/brain/same/log',rootConversationId:'private-root'};
   const begin=ag('PreInvocation',meta);
   const child=ag('Stop',{...meta,fullyIdle:false,terminationReason:'MAX_INVOCATIONS'});
-  const row=menuModel.snapshot(menuModel.decode([begin,child].map(x=>JSON.stringify(x)).join('\n')),base,new Inbox()).all[0];
-  assert.equal(row.state,'busy');
-  assert.equal(row.sourceName,'Antigravity IDE · 子任务');
-  assert.doesNotMatch(JSON.stringify(row),/private-root|hidden|same/);
+  assert.equal(begin.child,true);
+  assert.equal(state([begin,child]).state,'busy');
+  assert.doesNotMatch(JSON.stringify([begin,child]),/private-root|hidden|same/);
+  const rows=[begin,child,ag('PreInvocation'),ag('PreInvocation',{conversationId:'root',rootConversationId:'root'})];
+  const view=menuModel.snapshot(menuModel.decode(rows.map(x=>JSON.stringify(x)).join('\n')),base,new Inbox());
+  assert.deepEqual(view.all.map(row=>row.id),['antigravity:'+rows.at(-1).session]);
+  assert.equal(view.counts.busy,1);
   assert.equal(ag('PreInvocation',{artifactDirectoryPath:'/antigravity/brain/abc'}).surface,'app');
   assert.equal(ag('PreInvocation',{transcriptPath:'/antigravity-cli/brain/abc/log'}).surface,'cli');
   for(const terminationReason of ['MAX_INVOCATIONS','MAX_TOKEN_BUDGET_EXCEEDED','MAX_FORCED_INVOCATIONS']) {

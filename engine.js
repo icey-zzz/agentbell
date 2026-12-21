@@ -51,6 +51,20 @@ const AgentBell = (() => {
   // A public display name must be provided explicitly, never inferred from cwd.
   const validLabel = label => typeof label === 'string' && /^[\p{L}\p{N}_. -]{1,32}$/u.test(label) && label.trim() === label;
 
+  // A user fork also has forked_from_id. Only explicit child metadata counts.
+  function codexChild(p) {
+    return !!(p?.source?.subagent || p?.source==='subagent' || p?.thread_source==='subagent' ||
+      p?.thread_source==='guardian_review' || p?.parent_thread_id || p?.agent_role || p?.agent_nickname);
+  }
+  function childHeader(text) {
+    const end=text.indexOf('\n');
+    if(end<0 || end>128*1024) return false;
+    try {
+      const row=JSON.parse(text.slice(0,end));
+      return row?.type==='session_meta' && codexChild(row.payload);
+    } catch {return false;}
+  }
+
   // Extract only metadata. Do not search user or assistant text for signals.
   function parse(text) {
     const groups = new Map();
@@ -81,9 +95,11 @@ const AgentBell = (() => {
           if(!adapterId(row.adapter)) {skipped++;continue;}
           e.adapter=row.adapter;
         }
+        if(source==='antigravity' || source==='codex' && row.agentbell===2) {
+          if(row.child===true) e.child=true;
+        }
         if(source==='antigravity') {
           if(['app','ide','cli'].includes(row.surface)) e.surface=row.surface;
-          if(row.child===true) e.child=true;
         }
       } else if (row?.type === 'event_msg') {
         const p = row.payload;
@@ -398,6 +414,6 @@ const AgentBell = (() => {
     }
   }
   return {parse,classify,baseline,labels,hooks,providers,sourceName,adapterId,prompts,maxAge,validLabel,Inbox,day,attention,priority,compare,
-    isActive,windows,listPreferences,SessionList};
+    codexChild,childHeader,isActive,windows,listPreferences,SessionList};
 })();
 if (typeof module !== 'undefined') module.exports = AgentBell;

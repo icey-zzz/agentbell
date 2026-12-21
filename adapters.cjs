@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {validLabel,providers,prompts,adapterId}=require('./engine.js');
+const {validLabel,providers,prompts,adapterId,codexChild}=require('./engine.js');
 
 const trae={
   hooks:['SessionStart','UserPromptSubmit','PreToolUse','PostToolUse','Notification','Stop'],
@@ -82,6 +82,9 @@ function project(input,ts=Date.now(),source='codex') {
     turn:hash(ag?'':input.turn_id),agent:hash(ag?'':input.agent_id),tool:hash(tool),
     call:hash(call),request:hash(ag?'':input.request_id)};
   if(source==='generic') event.adapter=input.adapter;
+  // A SubagentStart/Stop on the parent's stream describes its worker, not the owner of this session.
+  if(source==='codex' && codexChild({source:input.source,thread_source:input.thread_source,
+    parent_thread_id:input.parent_thread_id})) event.child=true;
   if(ag) {
     const file=input.transcriptPath || input.artifactDirectoryPath;
     const surface=typeof file==='string' && /\/antigravity(?:-(ide|cli))?\/brain\//.exec(file);
