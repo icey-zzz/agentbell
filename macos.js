@@ -504,7 +504,7 @@ function run(argv) {
     const mode = demo ? '演示模式' : recent ? '近期会话 · 只读' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const badge = BellMenu.badge(view,islandMode,demo);
     const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,warning,view.summary,view.note,sheet.prefs.titles,
-      view.all.map(r=>[r.id,r.name,r.short,r.route,r.routeKey,r.binding,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
+      view.all.map(r=>[r.id,r.name,r.short,r.route,r.routeKey,r.binding,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.notice,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
     const button = item.button;
@@ -526,6 +526,7 @@ function run(argv) {
       row.image=iconFor(r.source,17) || image(BellMenu.symbols[r.state],agent);
       const sub = menu();
       entry(sub,r.reason);
+      entry(sub,'提醒 · '+r.notice);
       if(!demo) {
         const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca',app:agent}[r.route];
         if(route) entry(sub,(r.route==='app'?'切回应用 · ':'回到会话 · ')+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
@@ -587,14 +588,16 @@ function run(argv) {
     refresh();
   }
   function notify() {
-    if (testing) { simulatedAlerts++; return; }
+    if (testing) { simulatedAlerts++; return 'system'; }
     try {
       const host = Application.currentApplication();
       host.includeStandardAdditions = true;
       host.displayNotification('有会话需要查看，请点击菜单栏的小猫。',{withTitle:'AgentBell'});
+      return 'system';
     } catch {
       alerts = false;
       warning = '桌面提醒不可用，请查看菜单栏';
+      return 'systemError';
     }
   }
   // Reuse each rollout's incremental reader. Rediscover newly created logs
@@ -695,7 +698,8 @@ function run(argv) {
     const desktop=desktopFeed(now);
     if(desktop) feed={...feed,sessions:feed.sessions.concat(desktop)};
     const list=demo?demoList:localList;
-    current = BellMenu.snapshot(feed,now,inbox,Date.now(),{
+    const reminderTime=Date.now();
+    current = BellMenu.snapshot(feed,now,inbox,reminderTime,{
       list,selected:!!logs.length && !recent,prefs:sheet.prefs,detail:sheet.detail
     });
     const visible=current.inspected?current.all.concat(current.inspected):current.all;
@@ -735,14 +739,28 @@ function run(argv) {
         BellDesktop.attach(row,'gemini-app');
       }
     }
-    if(hasIsland()) {
-      if(sheet.update(current,islandMode && (alerts||demo),Date.now())) {
-        if(testing && !demo) islandNotices++;
-        scheduleIsland();
-      }
-      paintIsland();
+    const expanded=hasIsland() && sheet.update(current,islandMode && (alerts||demo),Date.now());
+    if(expanded) {
+      if(testing && !demo) islandNotices++;
+      scheduleIsland();
     }
-    if (!islandMode && !demo && !logs.length && alerts && current.added.length) notify();
+    // Capture the channel at the time of this poll. Changing the preference
+    // later must not rewrite how an outstanding prompt was handled.
+    const mode=demo?'demo':current.readOnly?'readOnly':'live';
+    const shouldReport=mode==='live' && current.added.length;
+    function describeNotices(outcome) {
+      if(shouldReport) for(const id of current.added) inbox.record(id,outcome);
+      for(const row of visible) row.notice=inbox.explain(row,reminderTime,mode);
+    }
+    const islandOutcome=!alerts?'islandOff':expanded?'island':sheet.settings?'settings':'viewing';
+    const systemOutcome=()=>shouldReport && alerts?notify():'systemOff';
+    describeNotices(islandMode?islandOutcome:systemOutcome());
+    if(hasIsland()) {
+      const wasIsland=islandMode;
+      paintIsland();
+      // The native panel can fail and fall back to the system menu.
+      if(wasIsland && !islandMode) describeNotices(systemOutcome());
+    }
     draw(current,now);
   }
   function showRecent() {
@@ -1019,6 +1037,10 @@ function run(argv) {
     assert(find('visit','5') && find('prev'),'sixth visible session');
     press('prev');
     press('todo');
+    press('progress','0');
+    assert(sheet.detail==='0' && sheet.layout(current,true,BellMenu.demoTime,760).rows[0].notice.includes('模拟'),
+      'pending card opens the explanation without a jump');
+    press('back');
     press('visit','0');
     assert(sheet.detail==='0','demo focus stays in preview');
     press('finish');
@@ -1036,6 +1058,9 @@ function run(argv) {
     press('expand');
     assert(!find('restore','check'),'snooze hides the task from active');
     press('all');
+    press('progress','check');
+    assert(current.all.find(r=>r.id==='check').notice.includes('稍后提醒'),'snoozed reason remains accessible');
+    press('back');
     press('restore','check');
     press('todo');
     press('dismiss','check');
@@ -1089,16 +1114,20 @@ function run(argv) {
     signal('PermissionPrompt');
     click('返回本地信号');
     assert(current.title==='1' && !current.added.length,'no replay on attach');
+    assert(current.rows[0].notice.includes('首次读取'),'first read explains suppressed alert');
     click('开启桌面提醒');
     signal('PostToolUse');
     click('立即刷新');
     assert(current.counts.busy===1 && simulatedAlerts===0,'resolved');
+    assert(current.rows[0].notice.includes('对应的结果'),'only a matched result explains resolution');
     signal('PermissionPrompt');
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.45));
     assert(ticks>0 && islandNotices===1 && simulatedAlerts===0 && current.title==='1','poll and deduplicate');
     assert(ObjC.unwrap(item.button.title).trim()==='1','actual status button count');
     const sub=actionsMenu.itemAtIndex(3).submenu.itemAtIndex(0).submenu;
     assert(sub.numberOfItems>=3,'session details');
+    assert(current.rows[0].notice.includes('已展开灵动岛') &&
+      Number(sub.indexOfItemWithTitle('提醒 · '+current.rows[0].notice))>=0,'island and menu share the alert explanation');
     sub.performActionForItemAtIndex(sub.indexOfItemWithTitle('本次忽略'));
     assert(current.title==='' && current.rows[0].state==='wait','dismiss without approving');
     signal('Stop','中'.repeat(720000)+'\n');
@@ -1124,11 +1153,16 @@ function run(argv) {
     click('立即刷新');
     click('立即刷新');
     assert(simulatedAlerts===1 && islandNotices===1,'one system banner only');
+    press('progress');
+    assert(sheet.detail && current.rows[0].notice.includes('已请求系统通知') && simulatedAlerts===1,
+      'showing a delivery attempt does not resend the banner');
+    press('back');
     assert(badgeText()==='0' && current.title==='1' && sheet.tab==='active' && !sheet.automatic,'banner leaves open list alone');
     pressCat();
     assert(!island.panel.visible,'no duplicate island');
     click('显示灵动岛');
     assert(island.panel.visible && !sheet.open,'mode switch does not replay');
+    assert(current.rows[0].notice.includes('已请求系统通知'),'switching modes preserves the original channel');
     press('expand');
     press('todo');
     const old=find('dismiss');
@@ -1144,6 +1178,7 @@ function run(argv) {
     click('选择 Codex 日志…');
     assert(island.panel.visible && sheet.open && sheet.tab==='all' && find('visit'),'log import shows progress');
     assert(current.readOnly && current.rows[0].source==='codex' && !find('snooze'),'read-only Codex log');
+    assert(current.rows[0].notice.includes('返回本地信号'),'read-only alert instructions');
     assert(current.counts.busy===1 && current.rows[0].name==='日志 1','rollout selection');
     assert(Number(actionsMenu.indexOfItemWithTitle('开启桌面提醒'))===-1,'progress-only mode');
     click('同时显示其他助手（只读）');

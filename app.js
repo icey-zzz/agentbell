@@ -135,6 +135,11 @@ function render() {
   identity(head,r,age(r.ts,now));
   const reason=item('div','reason',r.reason);
   reason.append(item('small','',states[r.state][1]));
+  const reminder=item('div','alertReason');
+  const title=item('b');
+  title.append(graphic('wait'),'提醒');
+  reminder.append(title,item('span','',alerts.explain(r,now,source)));
+  reason.append(reminder);
   const flow=item('div','timeline');
   for(const e of r.history) {
     const event=item('div','event');
@@ -149,8 +154,7 @@ function render() {
     close.onclick=()=>{sessions.mark(r);render()};
     panel.append(close);
   }
-  if (source==='live' && r.requests) {
-    if (r.muted) panel.append(item('p','note',r.muted+'，原请求保持不变。'));
+  if (source==='live' && r.hook && r.requests) {
     const actions=item('div','remind');
     for(const [name,later] of [['1 分钟后提醒',true],['本次忽略',false]]) {
       const button=item('button','btn',name);
@@ -243,7 +247,7 @@ async function refresh() {
       const fingerprint=JSON.stringify(rows.map(r=>{
         const x=classify(r.events,now);
         return [r.id,r.name,x.state,x.requests,!r.hook || sessions.include({...x,id:r.id},now,prefs),
-          x.reason,age(x.ts,now),x.history.map(e=>[e.kind,e.ts])];
+          x.reason,x.settled,age(x.ts,now),x.history.map(e=>[e.kind,e.ts])];
       }));
       if (fingerprint!==lastView || alerts.due()) {lastView=fingerprint;render()}
     }

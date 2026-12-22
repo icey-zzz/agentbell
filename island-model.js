@@ -191,7 +191,7 @@ const BellIsland = ((engine) => {
       const extra=summary?34:0;
       const list=detail?[detail]:compact?view[this.tab]:todo;
       const timeline=detail && view.readOnly ? progressLines(detail,now) : [];
-      const stride=detail?116+(timeline.length?12+24*timeline.length:0):compact?60:116;
+      const stride=detail?156+(timeline.length?12+24*timeline.length:0):compact?60:116;
       const capacity=Math.max(1,Math.min(compact?this.prefs.limit:3,Math.floor((maxHeight-112-extra)/stride)));
       const pages=Math.max(1,Math.ceil(list.length/capacity));
       if(this.focusId) {
@@ -210,7 +210,8 @@ const BellIsland = ((engine) => {
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&
           (r.progress.end || r.state==='busy') ?
           (r.progress.end?'用时 ':'已运行 ')+elapsed(r.progress.start,r.progress.end||now):'',
-        input:r.state==='wait' && r.reason.includes('交互'),reason:r.reason
+        input:r.state==='wait' && r.reason.includes('交互'),reason:r.reason,
+        notice:detail?r.notice:undefined
       }));
       const footer=demo || pages>1;
       const height=54+extra+(rows.length?stride*rows.length:88)+(footer?44:5);

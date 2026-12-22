@@ -124,11 +124,11 @@ function createIslandPanel(target,iconFor,statusButton) {
     const offset=Math.min(180,Math.ceil(providerLabel.fittingSize.width))+3;
     label(state,76+offset,sub,slim?258-offset:122,12,tone,0.15);
     const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
-    const linked=v.readOnly && r.route && !v.demo;
-    label(ageText+(slim && linked?'  ›':''),slim?239:330,top+1,slim?92:140,12,gray,0,right);
+    const linked=r.route && !v.demo;
+    label(ageText+(!v.detail?'  ›':''),slim?239:330,top+1,slim?92:140,12,gray,0,right);
     const visit=v.demo?'模拟定位':r.route==='app'?'切回应用  ↗':r.route?'回到会话  ↗':v.readOnly?'查看进度':r.unread?'查看详情':'手动定位';
+    if(!v.detail) button('progress','',18,top-3,slim?316:454,48,r,null,white,12,'查看进度和提醒原因');
     if(slim) {
-      if(linked) button('progress','',18,top-3,316,44,r,null,white,12,'查看进度时间线');
       if(quick) {
         const hint=r.unread?'标为已读并收起':'归档本次记录，不改变授权状态';
         glyph(r.unread?'checkmark.circle':'archivebox',344,top+8,18,18,gray,hint);
@@ -138,12 +138,15 @@ function createIslandPanel(target,iconFor,statusButton) {
       if(r.route==='app') go.toolTip='只切回正在运行的应用，不切换会话';
       else if(linked && !r.muted) go.toolTip='回到 '+({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route]+' · 点会话名查看进度';
     } else if(v.detail) {
-      label(v.readOnly?r.reason:v.demo?'已模拟定位 · '+r.reason:
-        r.state==='done'||r.state==='failed'?r.reason:'请按来源和会话编号手动查找，未打开其他窗口。',20,y+66,450,12,gray);
+      label(r.reason,20,y+65,450,12,gray);
+      box(20,y+89,452,30,8,0x182333);
+      glyph('bell',30,y+97,14,14,0xb7d7ff,'提醒');
+      const notice=label('提醒 · '+r.notice,52,y+95,410,12,0xb7d7ff,0.12);
+      notice.toolTip=r.notice;
       if(v.timeline.length) {
-        line(y+92);
+        line(y+132);
         v.timeline.forEach((entry,i)=>{
-          const top=y+99+i*24, latest=i===v.timeline.length-1;
+          const top=y+139+i*24, latest=i===v.timeline.length-1;
           box(24,top+7,6,6,3,latest?status[r.state]:0x70707b);
           label(entry.name,40,top,210,12,latest?white:gray);
           label(entry.time,312,top,158,12,gray,0,right);
@@ -151,10 +154,11 @@ function createIslandPanel(target,iconFor,statusButton) {
       }
       button('back','返回列表',20,y+v.stride-29,108,26,r,fill,white,12);
       if(linked) button('visit',visit,344,y+v.stride-29,128,26,r,fill,white,12);
-      if(v.demo && r.state==='wait') button('finish','模拟已处理',336,y+87,136,26,r,white,dark,12);
+      else if(v.demo && r.state==='wait') button('finish','模拟已处理',336,y+v.stride-29,136,26,r,white,dark,12);
+      else if(!v.demo && !r.route) label('请按来源和会话编号手动查找',152,y+v.stride-25,316,12,gray,0,right);
     } else {
       button('visit',visit,20,y+72,178,34,r,white,dark);
-      if(linked) button('progress','查看进度',208,y+72,164,34,r);
+      if(v.readOnly && linked) button('progress','查看进度',208,y+72,164,34,r);
       if(!v.readOnly) {
         button('snooze','1 分钟后提醒',208,y+72,164,34,r);
         button('dismiss','本次忽略',382,y+72,90,34,r,null,gray);

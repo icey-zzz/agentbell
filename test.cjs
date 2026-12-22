@@ -149,6 +149,76 @@ test('No alert for already resolved requests between two observations',()=>{
   assert.deepEqual(inbox.update([row('a',[request(now),{kind:'Stop',ts:now}])],now),[]);
   assert.equal(inbox.unread.size,0);
 });
+
+test('A notice explains the first read and the actual channel for each outstanding request',()=>{
+  const inbox=new Inbox();
+  const first=request(now-1000,'first'), second=request(now,'second');
+  const initial=row('a',[first]), both=row('a',[first,second]);
+  assert.deepEqual(inbox.update([initial],now),[]);
+  assert.match(inbox.explain(initial,now),/首次读取/);
+  assert.deepEqual(inbox.update([both],now),['a']);
+  const correct=inbox.record('a','system');
+  assert.deepEqual(inbox.update([both],now+1),[]);
+  assert.match(inbox.explain(both,now+1),/已请求系统通知.*无法确认/);
+  assert.match(inbox.explain(both,now+1,'readOnly'),/只读.*返回本地信号/);
+  const left=row('a',[first,second,{kind:'PostToolUse',ts:now,tool:'second'}]);
+  assert.deepEqual(inbox.update([left],now+2),[]);
+  correct('systemError');
+  assert.match(inbox.explain(left,now+2),/首次读取/);
+  assert.equal(inbox.unread.size,0);
+});
+test('Only matching results retract a prompt, and the next turn starts clean',()=>{
+  const box=new Inbox();
+  const pending={kind:'PermissionRequest',ts:now,call:'x'};
+  const result={kind:'PostToolUse',ts:now,call:'x'};
+  const reason=(...events)=>box.explain(row('session',[pending,...events]),now);
+  assert.match(reason({...result,call:'other'}),/仅收到授权请求/);
+  assert.match(reason(result),/对应的结果/);
+  assert.doesNotMatch(reason(result,{kind:'UserPromptSubmit',ts:now}),/对应的结果/);
+  assert.doesNotMatch(reason(result,request(now),{kind:'Stop',ts:now}),/对应的结果/);
+  const prompt=request(now);
+  assert.match(box.explain(row('a',[prompt],now+120001),now+120001),/超过 2 分钟/);
+  assert.match(box.explain(row('a',[{...prompt,call:'1'},{...prompt,call:'2'},
+    {kind:'PostToolUse',ts:now,tool:'build'}]),now),/并发/);
+});
+test('A snooze and a new prompt in the same poll retain separate explanations',()=>{
+  const box=new Inbox();
+  const a=request(now,'a'),b=request(now+60000,'b');
+  const first=row('s',[a]);
+  box.update([first],now);
+  box.mute(first,now,true);
+  assert.match(box.explain(first,now),/稍后提醒/);
+  const both=row('s',[a,b],now+60000);
+  assert.deepEqual(box.update([both],now+60000),['s']);
+  box.record('s','island');
+  for(const [tool,expected] of [['b',true],['a',false]]) {
+    const one=row('s',[a,b,{kind:'PostToolUse',tool,ts:now+60001}],now+60001);
+    assert.equal(box.explain(one,now+60001).includes('稍后提醒到期'),expected);
+  }
+  box.mute(first,now+60002);
+  const mixed=row('s',[a,{...b,kind:'PermissionRequest'}],now+60002);
+  assert.match(box.explain(mixed,now+60002),/静音.*待核实/);
+  assert.match(box.explain(first,now+60002),/忽略/);
+});
+test('A notification outcome is local, bounded, and uses only fixed labels',()=>{
+  const box=new Inbox();
+  const a=row('private-session',[request(now,'private-tool')]);
+  box.update([],now);
+  box.update([a],now);
+  for(const [code,expected] of [['islandOff',/未开启灵动岛/],['settings',/设置/],['viewing',/正在查看/],
+    ['systemOff',/未开启系统/],['systemError',/调用失败/],['island',/已展开/]]) {
+    box.record(a.id,code);
+    assert.match(box.explain(a,now),expected);
+  }
+  box.record(a.id,'private-value');
+  assert.doesNotMatch(box.explain(a,now),/private/);
+  box.update([],now+86400001);
+  assert.equal(box.seen.size,0);
+  assert.equal(box.fresh.size,0);
+  const restarted=new Inbox();
+  restarted.update([a],now);
+  assert.match(restarted.explain(a,now),/首次读取/);
+});
 test('Only explicit, validated project labels reach the dashboard',()=>{
   const raw={hook_event_name:'PermissionRequest',session_id:'id',cwd:'/Users/someone/private-project',label:'untrusted'};
   const {displayName}=require('./adapters.cjs');

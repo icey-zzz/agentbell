@@ -19,7 +19,7 @@ Never attach real conversation files, commands, tokens, configuration backups, f
 Fork the repository, make a branch from `main` and keep the change focused. Use Node.js 22 or later. No package install is needed.
 
 ```sh
-node --test test.cjs integration.test.cjs
+node --test test.cjs integration.test.cjs web-alerts.test.cjs
 ```
 
 For macOS changes, also run the native checks.

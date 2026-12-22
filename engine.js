@@ -178,7 +178,7 @@ const AgentBell = (() => {
 
   function classify(events, now = Date.now()) {
     let turn='', end=false, started=false, last, compacting=false, failure, interrupted;
-    let progress,completedAt,piTurn=false;
+    let progress,completedAt,piTurn=false,settled=false;
     const children=new Set(), pending=[], history=[];
     const finishedTurns=new Set(), calls=new Map(), returned=new Set();
     function candidates(e,kind) {
@@ -245,6 +245,7 @@ const AgentBell = (() => {
         started=true;
         end=compacting=false;
         pending.length=0;
+        settled=false;
         failure=null;
         calls.clear();
         returned.clear();
@@ -273,7 +274,11 @@ const AgentBell = (() => {
       }
       if(k==='PreCompact') compacting=true;
       if(k==='PostCompact') compacting=false;
-      if(k==='PermissionRequest'||prompts.includes(k)) request(e);
+      if(k==='PermissionRequest'||prompts.includes(k)) {
+        settled=false;
+        request(e);
+      }
+      const awaiting=pending.length;
       if(k==='PostToolUse' || k==='PostToolUseFailure') {
         if(mappedTool && e.call) returned.add(e.call);
         if(trae) {
@@ -297,6 +302,8 @@ const AgentBell = (() => {
         failure=k==='PostToolUseFailure'?e:null;
       }
       if(k==='ElicitationResult') settle(e,true);
+      // Only a result matched to an outstanding request explains a retraction.
+      if(pending.length<awaiting) settled=true;
       const stopped=k==='StopFailure'||k==='LimitReached';
       if(stopped) failure=e;
       if(finished.includes(k) || stopped) {
@@ -311,6 +318,7 @@ const AgentBell = (() => {
       history.push(e);
     }
     const result=(state,reason,ts=last?.ts)=>({state,reason,ts,history:history.slice(-6),
+      ...(settled && !pending.length && state==='busy' ? {settled:true} : {}),
       ...(progress ? {progress} : {})});
     if(!last) return result('unknown','缺少可识别的轮次事件');
     if(last.ts>now+30000 || pending.some(p=>p.ts>now+30000 || p.prompt>now+30000))
@@ -320,11 +328,14 @@ const AgentBell = (() => {
     if(open.length) {
       const active=explicit.length?explicit:open;
       const prompt=explicit[0]?.kind;
+      const uncertain=open.some(p=>p.uncertain);
+      const expired=open.some(p=>p.prompt);
       const reason=explicit.length ? (prompt==='ReviewPrompt'?'请回到会话审阅文档':prompt==='BrowserPrompt'?'请回到浏览器完成交互':
         explicit[0].input?'有交互提示，等待你回应':'已出现授权提示，请回到会话确认') :
-        open.some(p=>p.uncertain)?'并行或同名调用，暂时无法确认哪一项已处理':
-        open.some(p=>p.prompt)?'提示已超过两分钟，尚未看到明确结果':'曾发起授权请求，可能已由系统处理';
+        uncertain?'并行或同名调用，暂时无法确认哪一项已处理':
+        expired?'提示已超过两分钟，尚未看到明确结果':'曾发起授权请求，可能已由系统处理';
       return {...result(explicit.length?'wait':'verify',reason,Math.min(...active.map(p=>p.ts))),
+        ...(!explicit.length ? {verification:uncertain?'ambiguous':expired?'expired':'request'} : {}),
         prompt,requests:active.map(p=>p.id),pending:open.map(p=>p.id)};
     }
     if(interrupted) return result('interrupted',children.size ?
@@ -357,8 +368,27 @@ const AgentBell = (() => {
     return finished.includes(k) || k === 'SubagentStop' ? 'done' : 'busy';
   }
   // Snapshot delivery. Dismissal and snooze belong to requests, not to a session's next turn.
+  // Only fixed text can reach the UI. A notification API returning successfully
+  // says nothing about delivery, Focus settings or whether the user saw it.
+  const notices={
+    initial:'首次读取时已存在，保留待办，不重复提醒',
+    inbox:'已加入待处理，同一请求只提醒一次',
+    island:'已展开灵动岛，同一请求不重复展开',
+    viewing:'当时正在查看面板，未打断操作',
+    settings:'当时正在设置，未自动展开灵动岛',
+    islandOff:'当时未开启灵动岛提醒，仅列入待处理',
+    systemOff:'当时未开启系统通知，仅列入待处理',
+    system:'已请求系统通知，无法确认是否送达',
+    systemError:'系统通知调用失败，请检查通知权限',
+    page:'已在页内提醒，当时未开启桌面提醒',
+    browser:'已请求浏览器通知，无法确认是否送达',
+    unavailable:'桌面提醒不可用，已保留页内提醒'
+  };
+
   class Inbox {
     seen=new Map();
+    fresh=new Map();
+    sequence=0;
     reminders=new Set();
     unread=new Map();
     muted=new Map();
@@ -382,8 +412,55 @@ const AgentBell = (() => {
       if(!keys.length || !keys.every(k=>this.muted.get(k)?.until>now)) return '';
       return keys.some(k=>this.muted.get(k).until!==Infinity)?'已稍后提醒':'本次已忽略';
     }
+    // One ticket per session per refresh, shared only by the new requests.
+    // A late browser error can correct that ticket, never a subsequent prompt.
+    record(id,outcome) {
+      const ticket=this.fresh.get(id);
+      const amend=value=>{
+        if(ticket && Object.hasOwn(notices,value)) ticket.outcome=value;
+      };
+      amend(outcome);
+      return amend;
+    }
+    explain(row,now,mode='live') {
+      if(mode==='snapshot') return '文件快照只展示状态，不发送提醒';
+      if(mode==='log') return '只读日志仅显示进度，不发送交互提醒';
+      if(mode==='readOnly') return '只读模式暂停交互提醒 · ⋯ → 返回本地信号';
+      if(row.source==='gemini-app') return '仅能检测生成状态，无法识别交互提示';
+      const muted=this.status(row,now);
+      if(muted) return muted==='已稍后提醒'?'已稍后提醒，到时仍待处理才会再提醒':'本次已忽略，不会更改授权状态';
+      if(row.state==='verify' && !this.hasReminder(row)) {
+        if(row.verification==='expired') return '提示已超过 2 分钟，保留记录，不再弹窗';
+        if(row.verification==='ambiguous') return '无法匹配并发请求，请回到会话核实';
+        return '仅收到授权请求，尚无明确的人工交互提示';
+      }
+      if(row.state==='wait' || this.hasReminder(row)) {
+        if(mode==='demo') return '模拟交互提示，仅在演示中显示';
+        let latest, repeat=false;
+        for(const id of row.requests || []) {
+          const key=JSON.stringify([row.id,id]);
+          const ticket=this.seen.get(key);
+          if(!ticket || this.muted.get(key)?.until>now || ticket.until<now) continue;
+          if(row.state!=='wait' && !this.reminders.has(key)) continue;
+          if(!latest || ticket.order>latest.order) {
+            latest=ticket;
+            repeat=this.reminders.has(key);
+          } else if(ticket===latest && !this.reminders.has(key)) repeat=false;
+        }
+        if(latest) return (repeat?'稍后提醒到期 · ':'')+notices[latest.outcome];
+        if(row.requests?.length && row.requests.every(id=>
+          this.muted.get(JSON.stringify([row.id,id]))?.until>now)) return '明确提示已静音，其他请求待核实';
+        return '未记录到本次提醒';
+      }
+      if(row.state==='failed') return '执行异常仅在列表标记，默认不弹窗';
+      if(row.settled) return '已收到请求对应的结果，无需继续提醒';
+      if(row.state==='done'||row.state==='interrupted') return '本轮已结束，无待处理的交互';
+      if(row.state==='unknown') return '缺少可靠信号，暂不提醒';
+      return '尚未收到需要你回应的提示';
+    }
     update(list,now) {
-      for(const [k,until] of this.seen) if(until<now) this.seen.delete(k);
+      this.fresh.clear();
+      for(const [k,ticket] of this.seen) if(ticket.until<now) this.seen.delete(k);
       for(const [k,m] of this.muted) if(m.expires<=now) this.muted.delete(k);
       const active=new Set(), added=new Set();
       for(const row of list) {
@@ -397,7 +474,12 @@ const AgentBell = (() => {
           if(!this.reminders.has(key) && row.state!=='wait') continue;
           active.add(key);
           if(!muted && this.seen.has(key)) continue;
-          this.seen.set(key,now+day);
+          let ticket=this.fresh.get(row.id);
+          if(!ticket) {
+            ticket={order:++this.sequence,until:now+day,outcome:this.initialized?'inbox':'initial'};
+            this.fresh.set(row.id,ticket);
+          }
+          this.seen.set(key,ticket);
           if(!this.initialized) continue;
           if(!this.unread.has(row.id)) this.unread.set(row.id,new Set());
           this.unread.get(row.id).add(key);

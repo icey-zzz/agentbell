@@ -34,6 +34,10 @@ dialog{border:0;padding:0;width:min(500px,92vw);border-radius:19px;color:var(--f
 .detail>.btn{margin:4px 8px 4px 0}
 
 /* Local alerts */
+.alertReason{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid #17223a1a;font-size:13px;font-weight:400;color:var(--slate)}
+.alertReason b{display:flex;align-items:center;gap:5px;color:var(--accent);font-weight:600}
+.alertReason .icon{width:15px;height:15px}
+.alertReason .icon svg{width:100%}
 #alertBar{display:flex;align-items:center;gap:12px;border:1px solid #f7cf92;background:#fff6e6;border-radius:14px;color:#803b00;margin-top:22px;padding:14px 17px}
 #alertBar:not([hidden]) + #board .intro{margin-top:23px}
 .ping{display:grid;place-items:center;background:#f59a27;color:#482500;width:28px;height:28px;font-size:18px;font-weight:700;border-radius:50%;flex-shrink:0}

@@ -158,6 +158,12 @@ User-level targets are `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`),
 
 ## What the status means
 
+**Why didn't I get an alert?** Click a session name or elapsed time in either Mac panel. The **提醒** line explains what happened without switching windows. The web dashboard shows it in the selected session's status card.
+
+- Finder starts in the read-only recent view. To receive new interaction alerts, connect the agent's hooks, select **⋯ → 返回本地信号** and enable alerts in Settings.
+- Prompts already present on connection stay visible without a replay. A permission request alone stays unverified. Find snoozed or ignored requests under **全部**.
+- The explanation describes the current request during this connection. Changing the display mode does not rewrite an earlier attempt. A notification request cannot confirm delivery. The reasons stay in memory.
+
 | Signal | Status and response |
 | --- | --- |
 | Explicit prompts from Claude Code, Gemini CLI, Pi, TRAE or a generic adapter | Waiting for input. The top panel opens by default for new prompts. |
@@ -185,7 +191,7 @@ The v2 feed contains a source, timestamp, normalized event, confidence and trunc
 Under `~/.agentbell`, private target files hold session IDs for name lookups, hashed project directory identifiers, explicit Claude and Pi names when supplied, return identifiers and optional labels. Targets expire after 24 hours and are cleaned on the next active sweep or session end. Backups can contain confidential host settings. Backups and the pseudonymous feed stay on disk until removed. After uninstalling all managed hooks, close the views before cleaning up local data. Review the backups first.
 
 ```sh
-node --test test.cjs integration.test.cjs
+node --test test.cjs integration.test.cjs web-alerts.test.cjs
 ./AgentBell.command --self-test
 ./AgentBell.command --timing-test
 ```
