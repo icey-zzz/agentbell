@@ -44,6 +44,10 @@ Double-click **AgentBell** for the read-only recent view. This view suppresses a
 
 Use **⋯ → 退出 AgentBell** to quit. Remove the launcher to uninstall it. Hooks are managed separately. If the checkout or Node executable moves, move the old launcher aside and run the installer again.
 
+**Did the cat pick up a local update?** Open **设置** (Settings) to see the check time and result at the bottom. Click **重新检查** to check again. If it says **本地已变更**, quit from **⋯** and start AgentBell the same way as before. Opening the Finder launcher while the panel is running only reveals it. If the check is unavailable, make sure the project files are present and readable.
+
+The check compares the desktop scripts loaded at startup with the same files on disk. Hover over the result for both short fingerprints. It never contacts GitHub, downloads updates or restarts the panel. Hooks, the web dashboard and icons are outside this check.
+
 ## Menu bar only
 
 Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens the same session panel just below the icon. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.

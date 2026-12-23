@@ -536,6 +536,23 @@ test('Antigravity native hook commands survive a full background cycle without c
 
 const island=require('./island-model.js');
 const menuModel=require('./menu-model.js');
+test('Desktop versions compare every byte of the digest, even with identical display prefixes',()=>{
+  const running='a'.repeat(64), changed='a'.repeat(63)+'0';
+  assert.equal(island.versionInfo(running,running).state,'same');
+  assert.equal(island.versionInfo(running,changed).state,'changed');
+  assert.equal(island.versionInfo(changed,changed).state,'same');
+});
+test('Unavailable desktop scripts and invalid startup fingerprints never imply a match or leak input',()=>{
+  const digest='f'.repeat(64);
+  for(const value of [undefined,null,'','abcdef012345','private-folder','g'.repeat(64)]) {
+    for(const pair of [[value,value],[value,digest],[digest,value]]) {
+      const v=island.versionInfo(...pair);
+      assert.equal(v.state,'unknown');
+      assert.doesNotMatch(JSON.stringify(v),/private-folder/);
+    }
+  }
+});
+
 function harness() {
   const sheet=new island.State(), box=new Inbox();
   const feed={sessions:[]};

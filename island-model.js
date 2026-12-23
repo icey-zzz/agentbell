@@ -4,6 +4,18 @@ const BellIsland = ((engine) => {
   const pending = r => !r.muted && (r.state==='wait' || !!r.reminder);
   // Explicitly selected logs stay visible even when their turn has ended.
   const defaultTab = view => view.readOnly && !view.recent ? 'all' : 'active';
+  // A short fingerprint is for display only. Missing evidence never means a match.
+  function versionInfo(running,local,now=Date.now()) {
+    const time=clock(now);
+    const valid=s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
+    const short=s=>valid(s)?s.slice(0,12):'未知';
+    const hint='面板脚本 · 运行中 '+short(running)+' · 本地 '+short(local);
+    if(!valid(running) || !valid(local))
+      return {state:'unknown',text:'无法核对版本，请检查本地文件',hint,time};
+    if(running!==local)
+      return {state:'changed',text:'本地已变更，退出再打开即可生效',hint,time};
+    return {state:'same',text:'运行版本与本地一致',hint,time};
+  }
   // A stale button must never affect a newer request in the same session.
   const token = row => JSON.stringify([row.id,row.state,row.ts,row.muted,row.pending||row.requests,row.route,row.reminder,row.routeKey,row.binding]);
   // A live turn can advance while the pointer is down. Never upgrade a
@@ -24,14 +36,14 @@ const BellIsland = ((engine) => {
     if(seconds<3600) return Math.floor(seconds/60)+' 分 '+String(seconds%60).padStart(2,'0')+' 秒';
     return Math.floor(seconds/3600)+' 时 '+Math.floor(seconds%3600/60)+' 分';
   }
+  function clock(ts) {
+    const d=new Date(ts);
+    return [d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+  }
   // Rollouts only. Display clock times, never raw IDs or event payloads.
   function progressLines(row,now) {
     const p=row.progress;
     const lines=[];
-    const clock=ts=>{
-      const d=new Date(ts);
-      return [d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
-    };
     const add=(name,ts)=>lines.push({name,time:clock(ts)});
     if(p?.start && p.start<=(p.end||now)) {
       add('本轮开始',p.start);
@@ -220,6 +232,6 @@ const BellIsland = ((engine) => {
         rows,timeline,stride,page,pages,footer,height};
     }
   }
-  return {State,token,accepts,pending,defaultTab,elapsed,safeName,geometry,menuGeometry,preferences,delays,recap};
+  return {State,token,accepts,pending,defaultTab,versionInfo,elapsed,safeName,geometry,menuGeometry,preferences,delays,recap};
 })(typeof module==='undefined' ? AgentBell : require('./engine.js'));
 if(typeof module!=='undefined') module.exports=BellIsland;

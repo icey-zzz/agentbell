@@ -35,4 +35,10 @@ if [ "$mode" = --current ]; then
   AGENTBELL_CURRENT_LOG=$("$node_bin" ./current.cjs)
   export AGENTBELL_CURRENT_LOG
 fi
-cat engine.js desktop.js cases.js menu-model.js island-model.js island-mac.js macos.js | /usr/bin/osascript -l JavaScript - "$PWD" "$mode" "$node_bin" "$placement"
+# Hash the exact bytes sent to JXA, even if the checkout changes during startup.
+# The sentinel keeps command substitution from stripping trailing newlines.
+set -- engine.js desktop.js cases.js menu-model.js island-model.js island-mac.js macos.js
+bundle=$(cat "$@" && printf .)
+bundle=${bundle%.}
+digest=$(printf '%s' "$bundle" | /usr/bin/shasum -a 256 2>/dev/null) || digest=''
+printf '%s' "$bundle" | /usr/bin/osascript -l JavaScript - "$PWD" "$mode" "$node_bin" "$placement" "${digest%% *}" "$@"

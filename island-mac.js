@@ -234,7 +234,15 @@ function createIslandPanel(target,iconFor,statusButton) {
     choices('limit',['3 条','5 条','8 条'],y+86,72);
     line(footer);
     const source=v.demo?'模拟会话':controls.recent?'近 24 小时 · 只读':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
-    label(source,20,footer+19,286,13,gray);
+    label(source,20,footer+7,214,12,gray);
+    const {state,text,hint,time}=controls.version;
+    label(time+' 已检查',230,footer+7,107,11,gray,0,center);
+    const tint=state==='same'?status.busy:state==='changed'?amber:gray;
+    const icon=state==='same'?'checkmark.circle':state==='changed'?'arrow.clockwise.circle':'questionmark.circle';
+    glyph(icon,22,footer+32,15,15,tint);
+    label(text,40,footer+29,206,12,tint,0.12).toolTip=hint;
+    button('checkVersion','重新检查',242,footer+25,83,27,null,null,0xb7d7ff,12,
+      '重新检查本地版本，'+text).toolTip=hint;
     if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
   function topBar(v,w,{band,catWidth,countWidth},inMenu) {

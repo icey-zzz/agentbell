@@ -1,22 +1,49 @@
 // JavaScript for Automation entrypoint. AgentBell.command prepends the shared modules.
 ObjC.import('Cocoa');
 
+let digestBound=false;
+function sha256(data,length=32) {
+  if(!digestBound) {
+    ObjC.bindFunction('CC_SHA256',['void *',['void *','unsigned int','void *']]);
+    digestBound=true;
+  }
+  const result=$.NSMutableData.dataWithLength(32);
+  $.CC_SHA256(data.bytes,data.length,result.mutableBytes);
+  const bytes=result.bytes;
+  let key='';
+  for(let i=0;i<length;i++) key+=bytes[i].toString(16).padStart(2,'0');
+  return key;
+}
+
 // Compare a rollout turn to the existing Hook pseudonym entirely in memory.
 // Never pass the original identifier in process arguments or write it to disk.
-let digestBound=false;
 function turnKey(value) {
+  try {return sha256($(value).dataUsingEncoding($.NSUTF8StringEncoding),6);}
+  catch {return '';}
+}
+
+// Only inspect the desktop scripts supplied by our launcher. Never execute
+// the on-disk copy, follow a symlink or read an unbounded replacement file.
+function desktopDigest(root,files) {
+  if(!files.length) return '';
   try {
-    if(!digestBound) {
-      ObjC.bindFunction('CC_SHA256',['void *',['void *','unsigned int','void *']]);
-      digestBound=true;
+    const bundle=$.NSMutableData.dataWithLength(0);
+    for(const name of files) {
+      if(!/^[a-z0-9_-]+\.js$/i.test(name)) return '';
+      const path=root+'/'+name;
+      const attrs=$.NSFileManager.defaultManager.attributesOfItemAtPathError(path,null);
+      if(!ObjC.unwrap(attrs) || ObjC.unwrap(attrs.fileType)!=='NSFileTypeRegular') return '';
+      const size=Number(attrs.fileSize);
+      if(!size || size+Number(bundle.length)>2*1024*1024) return '';
+      const file=$.NSFileHandle.fileHandleForReadingAtPath(path);
+      if(!ObjC.unwrap(file)) return '';
+      try {
+        const data=file.readDataOfLength(size+1);
+        if(Number(data.length)!==size) return '';
+        bundle.appendData(data);
+      } finally {file.closeFile;}
     }
-    const data=$(value).dataUsingEncoding($.NSUTF8StringEncoding);
-    const result=$.NSMutableData.dataWithLength(32);
-    $.CC_SHA256(data.bytes,data.length,result.mutableBytes);
-    const bytes=result.bytes;
-    let key='';
-    for(let i=0;i<6;i++) key+=bytes[i].toString(16).padStart(2,'0');
-    return key;
+    return sha256(bundle);
   } catch {return '';}
 }
 
@@ -266,8 +293,15 @@ function run(argv) {
   }
   function hasIsland() {return islandMode || sheet.open;}
   let settingsFromList=false, menuFallback=false;
+  // A refresh of session activity must never re-read the scripts.
+  const runningDigest=argv[4], scripts=argv.slice(5);
+  let version;
+  function checkVersion() {
+    version=BellIsland.versionInfo(runningDigest,desktopDigest(root,scripts));
+  }
   function openSettings() {
     settingsFromList=sheet.open && !sheet.settings;
+    checkVersion();
     sheet.configure();
     paintIsland();
     scheduleIsland();
@@ -334,7 +368,7 @@ function run(argv) {
     try {
       if(!island) island=createIslandPanel(target,iconFor,item.button);
       island.display(sheet,current,demo,demo?BellMenu.demoTime:Date.now(),{
-        testing,alerts,islandMode,following,peers,recent
+        testing,alerts,islandMode,following,peers,recent,version
       });
     } catch(error) {
       if(testing) throw error;
@@ -375,6 +409,7 @@ function run(argv) {
     revealMenuOnly();
     if(!sheet.open) showIsland(null,true);
     else {
+      if(sheet.settings) checkVersion();
       sheet.interact(Date.now());
       paintIsland();
       scheduleIsland();
@@ -395,7 +430,10 @@ function run(argv) {
     if(action==='recent') {showRecent();return;}
     if(action==='settings') {openSettings();return;}
     if(sheet.settings) {
-      if(action==='setup') {
+      if(action==='checkVersion') {
+        checkVersion();
+        paintIsland();
+      } else if(action==='setup') {
         hideIsland();
         onboarding();
         refresh();
@@ -978,6 +1016,20 @@ function run(argv) {
       assert(iconFor(name,20)?.isValid,'bundled icon '+name);
     click('设置…');
     assert(atTop() && sheet.settings && find('return') && find('view-menu'),'settings from menu');
+    assert(version.state==='same' && find('checkVersion'),'launcher bytes match disk');
+    const firstCheck=version;
+    refresh();
+    assert(version===firstCheck,'no version check on session refresh');
+    scripts.reverse();
+    press('checkVersion');
+    assert(version.state==='changed' && sheet.settings,'manual check detects a different script order');
+    scripts.reverse();
+    scripts.push('agentbell-missing-test.js');
+    press('checkVersion');
+    assert(version.state==='unknown' && sheet.settings,'unavailable source never matches');
+    scripts.pop();
+    revealFromFinder('settings');
+    assert(version.state==='same' && sheet.settings,'Finder rechecks without leaving settings');
     press('titles');
     assert(!sheet.prefs.titles,'hook title privacy');
     press('titles');
@@ -987,6 +1039,8 @@ function run(argv) {
     assert(!item.visible,'simulate hidden status item');
     press('view-menu');
     assert(item.visible,'menu-only mode reveals a hidden status item');
+    press('checkVersion');
+    assert(version.state==='same' && find('setup'),'menu version check preserves setup');
     assert(!sheet.prefs.hover && sheet.prefs.delay===15 && !islandMode && sheet.settings,'live settings');
     assert(!alerts && !find('hover') && find('alerts'),'switching to the menu keeps notifications off');
     press('return');
@@ -1019,6 +1073,7 @@ function run(argv) {
     assert(atTop() && !alerts && sheet.prefs.hover && islandMode && !sheet.open,'settings restored');
     click('试用模拟会话');
     press('settings');
+    assert(version.state==='same' && find('checkVersion'),'demo can check local desktop code');
     press('delay-3');
     press('idle-5');
     press('keep-30');
@@ -1289,7 +1344,7 @@ function run(argv) {
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · status button, shared cards, paging, recent scope, screen edge, settings, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
+    return 'PASS AgentBell macOS · status button, shared cards, paging, recent scope, screen edge, settings, desktop version, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
   }
   try {
     revealMenuOnly();
