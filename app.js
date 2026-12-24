@@ -1,6 +1,13 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const {parse, classify, labels, baseline} = AgentBell;
+let preferred=navigator.language;
+try {
+  const saved=localStorage.getItem('agentbell.locale');
+  if(saved==='en' || saved==='zh-CN') preferred=saved;
+} catch {} // Some browsers disable storage for local files.
+const language=BellWeb.create(preferred);
+const {text:t,pick:L}=language;
 const demoTime = 1_800_000_000_000;
 const states = {
   wait: ['等待处理','回到原窗口核实是否需要你确认。看板只观察，不会代你操作。','M5 17h14l-2-4V9a5 5 0 0 0-10 0v4zM10 20h4'],
@@ -30,7 +37,7 @@ function connectAlerts() {
     const selected = document.querySelector('.row.selected');
     selected?.focus({preventScroll:true});
     $('detail').scrollIntoView({block:'nearest'});
-  },render);
+  },render,language);
 }
 let lastView = '', rows = [], filter = '', focusId = '', handles = [], version = 0, source = 'demo', reading = false;
 let activeOnly=true;
@@ -47,20 +54,20 @@ function graphic(state) {
   return wrap;
 }
 function age(ts, now) {
-  if (!ts) return '时间未知';
+  if (!ts) return t('时间未知');
   const sec = Math.round((now-ts)/1000);
-  if (sec < 0) return '时间异常';
-  if (sec < 2) return '刚刚';
-  if (sec < 60) return sec + ' 秒前';
-  if (sec < 3600) return Math.floor(sec / 60) + ' 分钟前';
-  if (sec < 86400) return Math.floor(sec / 3600) + ' 小时前';
-  return Math.floor(sec / 86400) + ' 天前';
+  if (sec < 0) return t('时间异常');
+  if (sec < 2) return t('刚刚');
+  if (sec < 60) return sec + L(' 秒前','s ago');
+  if (sec < 3600) return Math.floor(sec / 60) + L(' 分钟前','m ago');
+  if (sec < 86400) return Math.floor(sec / 3600) + L(' 小时前','h ago');
+  return Math.floor(sec / 86400) + L(' 天前','d ago');
 }
 function identity(el, r, subtitle) {
   const title = item('span','caption');
   const agent=r.source||'codex';
   const {icon:logo,mark:symbol}=AgentBell.providers[agent];
-  const provider=AgentBell.sourceName(agent,r.events?.at(-1));
+  const provider=t(AgentBell.sourceName(agent,r.events?.at(-1)));
   const mark=item('span','provider '+agent);
   const icon=item('img');
   icon.alt='';
@@ -74,38 +81,42 @@ function identity(el, r, subtitle) {
   line.title=line.textContent;
   title.append(caption,line);
   const status=r.unread?(r.state==='done'?'已完成 · 未读':'异常 · 未读'):states[r.state][0];
-  el.append(mark,title,item('span','badge',status));
+  el.append(mark,title,item('span','badge',t(status)));
 }
 function render() {
   const demo = source === 'demo';
   const now = demo ? demoTime : Date.now();
-  const list=rows.map(r=>({...r,name:aliases.get(r.id)||r.name,...classify(r.events,now)}))
+  const list=rows.map(r=>({...r,name:aliases.get(r.id)||(demo?t(r.name):r.name)||t('会话'),...classify(r.events,now)}))
     .filter(r=>(!demo && !r.hook) || sessions.include(r,now,prefs));
   list.sort(AgentBell.compare);
   $('ring').hidden = !demo;
   alerts.update(list,now,source,demo || loadedOnce);
   const count = k => list.filter(x=>x.state===k).length;
   const n=count('wait'), u=count('verify');
-  $('mode').textContent = demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新';
-  $('reset').textContent = demo ? '重置演示' : '断开并返回演示';
+  $('mode').textContent = t(demo ? '演示模式　/　模拟信号' : source === 'live' ? '本地跟踪　/　每 3 秒复查' : '文件快照　/　重新选择以更新');
+  $('reset').textContent = t(demo ? '重置演示' : '断开并返回演示');
   const unread=list.filter(r=>r.unread && r.state==='done').length;
-  $('headline').textContent = !list.length?(rows.length?'暂时没有新任务':'没有可识别的会话'):
-    n?n+' 个会话在等你回应':u?u+' 个授权结果待核实':unread?unread+' 个结果未读':'暂无明确的交互请求';
-  $('desc').textContent=list.length?'共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中，'+unread+' 个完成未读。':
-    rows.length?'有新进度时，会话会重新出现。':'请选择 AgentBell 信号文件或 Codex 日志。';
+  $('headline').textContent = !list.length?t(rows.length?'暂时没有新任务':'没有可识别的会话'):
+    n?n+L(' 个会话在等你回应',n===1?' session needs you':' sessions need you'):
+    u?u+L(' 个授权结果待核实',u===1?' approval to verify':' approvals to verify'):
+    unread?unread+L(' 个结果未读',unread===1?' unread result':' unread results'):t('暂无明确的交互请求');
+  $('desc').textContent=list.length?L(
+    '共 '+list.length+' 个会话，'+u+' 个待核实，'+count('failed')+' 个异常，'+count('busy')+' 个执行中，'+unread+' 个完成未读。',
+    list.length+(list.length===1?' session':' sessions')+' · '+u+' to verify · '+count('failed')+' failed · '+count('busy')+' running · '+unread+' unread'
+  ):t(rows.length?'有新进度时，会话会重新出现。':'请选择 AgentBell 信号文件或 Codex 日志。');
   $('stats').replaceChildren();
   for(const k of keys){
     const btn = item('button','card '+k+(filter===k?' active':''));
     btn.setAttribute('aria-pressed',String(filter===k));
-    btn.append(graphic(k),item('span','',states[k][0]),item('b','',count(k)));
+    btn.append(graphic(k),item('span','',t(states[k][0])),item('b','',count(k)));
     btn.onclick=()=>{filter=filter===k?'':k;expanded=false;render()};
     $('stats').append(btn);
   }
   // The status cards always search the entire source, even from Active.
   const active=list.filter(r=>AgentBell.isActive(r,now));
   const shown=filter?list.filter(r=>filter===r.state):activeOnly?active:list;
-  $('listTitle').textContent = (filter?states[filter][0]:activeOnly?'活跃会话':'全部会话')+' · '+shown.length;
-  $('clear').textContent = filter || activeOnly?'显示全部 · '+list.length:'只看活跃 · '+active.length;
+  $('listTitle').textContent = t(filter?states[filter][0]:activeOnly?'活跃会话':'全部会话')+' · '+shown.length;
+  $('clear').textContent = filter || activeOnly?t('显示全部')+' · '+list.length:t('只看活跃')+' · '+active.length;
   $('clear').disabled=!list.length && !filter;
   const visible=expanded?shown:shown.slice(0,prefs.limit);
   const selected = visible.find(r=>r.id===focusId) || visible[0];
@@ -114,18 +125,18 @@ function render() {
   for(const r of visible) {
     const btn=item('button','row '+r.state+(r.id===focusId?' selected':''));
     btn.setAttribute('aria-pressed',String(r.id===focusId));
-    identity(btn,r,(r.muted?r.muted+' · ':'')+age(r.ts,now));
+    identity(btn,r,(r.muted?t(r.muted)+' · ':'')+age(r.ts,now));
     btn.onclick=()=>{focusId=r.id;render();if(matchMedia('(max-width:880px)').matches)$('detail').scrollIntoView({block:'nearest'})};
     $('sessions').append(btn);
   }
   if(shown.length>prefs.limit) {
-    const more=item('button','btn',expanded?'收起列表':'展开其余 '+(shown.length-prefs.limit)+' 条');
+    const more=item('button','btn',expanded?t('收起列表'):L('展开其余 '+(shown.length-prefs.limit)+' 条','Show '+(shown.length-prefs.limit)+' more'));
     more.setAttribute('aria-expanded',String(expanded));
     more.onclick=()=>{expanded=!expanded;render()};
     $('sessions').append(more);
   }
-  if (!selected) $('sessions').append(item('div','empty',!filter && activeOnly && list.length?
-    '暂时没有活跃会话，点「显示全部」查看其余会话。':'这里暂无会话'));
+  if (!selected) $('sessions').append(item('div','empty',t(!filter && activeOnly && list.length?
+    '暂时没有活跃会话，点「显示全部」查看其余会话。':'这里暂无会话')));
   $('detail').hidden=!selected;
   $('detail').replaceChildren();
   if(!selected) return;
@@ -133,40 +144,40 @@ function render() {
   panel.className='panel detail '+r.state;
   const head=item('div','identity');
   identity(head,r,age(r.ts,now));
-  const reason=item('div','reason',r.reason);
-  reason.append(item('small','',states[r.state][1]));
+  const reason=item('div','reason',t(r.reason));
+  reason.append(item('small','',t(states[r.state][1])));
   const reminder=item('div','alertReason');
   const title=item('b');
-  title.append(graphic('wait'),'提醒');
+  title.append(graphic('wait'),t('提醒'));
   reminder.append(title,item('span','',alerts.explain(r,now,source)));
   reason.append(reminder);
   const flow=item('div','timeline');
   for(const e of r.history) {
     const event=item('div','event');
-    event.append(item('span','',labels[e.kind]),item('code','',e.kind),item('time','',age(e.ts,now)));
+    event.append(item('span','',t(labels[e.kind])),item('code','',e.kind),item('time','',age(e.ts,now)));
     flow.append(event);
   }
   panel.append(head,reason);
-  if(!demo && r.hook) panel.append(item('p','localHint','使用 Mac 菜单栏的「回到会话」定位。网页没有本机窗口权限。'));
-  panel.append(item('h3','','最近的信号'),flow);
+  if(!demo && r.hook) panel.append(item('p','localHint',t('使用 Mac 菜单栏的「回到会话」定位。网页没有本机窗口权限。')));
+  panel.append(item('h3','',t('最近的信号')),flow);
   if(r.closable && !r.reminder && !r.muted) {
-    const close=item('button','btn',r.unread?'标为已读并收起':'归档本次记录');
+    const close=item('button','btn',t(r.unread?'标为已读并收起':'归档本次记录'));
     close.onclick=()=>{sessions.mark(r);render()};
     panel.append(close);
   }
   if (source==='live' && r.hook && r.requests) {
     const actions=item('div','remind');
     for(const [name,later] of [['1 分钟后提醒',true],['本次忽略',false]]) {
-      const button=item('button','btn',name);
+      const button=item('button','btn',t(name));
       button.onclick=()=>alerts.mute(r,later);
       actions.append(button);
     }
     panel.append(actions);
   }
   if (!demo) {
-    const rename=item('button','btn','设置备注名 · 仅本页');
+    const rename=item('button','btn',t('设置备注名 · 仅本页'));
     rename.onclick=()=>{
-      const name=window.prompt('会话备注名（留空恢复原名）', aliases.get(r.id)||'');
+      const name=window.prompt(t('会话备注名（留空恢复原名）'), aliases.get(r.id)||'');
       if(name===null)return;
       aliases.set(r.id,name.trim().slice(0,50));
       render();
@@ -174,7 +185,7 @@ function render() {
     panel.append(rename);
   }
   if (demo) {
-    const next = r.steps[0], btn=item('button','btn',next?('模拟'+({PostToolUse:'工具返回',Stop:'主任务结束',SubagentStop:'子任务结束',PostCompact:'压缩结束',UserPromptSubmit:'新任务开始',task_started:'开始新一轮',task_complete:'本轮结束'})[next.kind]+'　→'):r.id==='preview'?'移除本次模拟':'重新演示这个会话');
+    const next = r.steps[0], btn=item('button','btn',next?t('模拟'+({PostToolUse:'工具返回',Stop:'主任务结束',SubagentStop:'子任务结束',PostCompact:'压缩结束',UserPromptSubmit:'新任务开始',task_started:'开始新一轮',task_complete:'本轮结束'})[next.kind])+' →':t(r.id==='preview'?'移除本次模拟':'重新演示这个会话'));
     btn.onclick=()=>{
       const original = rows.find(x=>x.id===r.id);
       if (next) {
@@ -192,7 +203,12 @@ function render() {
 function makeDemo(i, row=scenarios.demo()[i]) {
   return {...row,origin:'跨 Agent 演示 · 模拟会话'};
 }
-function notice(s){$('notice').textContent=s;$('notice').hidden=!s}
+let notices=[];
+function notice(s){
+  notices=Array.isArray(s)?s:[s];
+  $('notice').textContent=notices.map(t).join(' ');
+  $('notice').hidden=!$('notice').textContent;
+}
 function reset(){
   connectAlerts();
   activeOnly=true;
@@ -230,7 +246,7 @@ async function refresh() {
           const rollout=key==='rollout';
           if(rollout) messages.add('普通 Codex 日志缺少授权事件，仅供查看轮次进度。');
           const id=i+'-'+key;
-          const label=events.at(-1)?.label || '会话';
+          const label=events.at(-1)?.label;
           loaded.push({id,events,hook:!rollout,source:events[0].source||'codex',short:rollout?'':key.split(':').pop().slice(0,8),name:rollout?file.name:label,
             origin:(rollout?'Codex 日志':'AgentBell Hook')+' · 文件 '+(i+1)});
         }
@@ -241,7 +257,7 @@ async function refresh() {
       if(!loadedOnce && readable) activeOnly=!loaded.some(r=>!r.hook);
       rows=loaded;
       loadedOnce ||= readable;
-      notice([...messages].join(' '));
+      notice([...messages]);
       // Avoid redrawing an unchanged dashboard on every file poll.
       const now=Date.now();
       const fingerprint=JSON.stringify(rows.map(r=>{
@@ -271,27 +287,36 @@ async function pick(){
   $('files').value='';$('files').click();
 }
 function lab(){
-  $('scenarioCount').textContent=scenarios.length;
+  const open=new Set([...$('bench').querySelectorAll('button')].flatMap((el,i)=>el.getAttribute('aria-expanded')==='true'?[i]:[]));
+  $('bench').replaceChildren();
+  $('scores').replaceChildren();
+  $('scenarioCount').textContent=L(
+    '这 '+scenarios.length+' 个场景是人为构造的边界测试，包含正常对照。分数只描述本组用例，不代表真实准确率或其他产品的表现。',
+    'These '+scenarios.length+' synthetic scenarios include edge cases and controls. Scores apply only to these cases and do not measure real-world accuracy or other products.'
+  );
   const scores=[0,0];
   const head=item('div','benchrow');
-  for(const name of ['模拟场景','预期','只看末条','AgentBell'])head.append(item('span','',name));
+  for(const name of ['模拟场景','预期','只看末条','AgentBell'])head.append(item('span','',t(name)));
   $('bench').append(head);
   for(const [index,c] of scenarios.entries()){
     const row=item('button','benchrow'), result=classify(c.events,demoTime);
-    const steps=item('div','steps',c.events.map(e=>labels[e.kind]+(e.tool||e.agent?' ['+(e.tool||e.agent)+']':'')+'（'+age(e.ts,demoTime)+'）').join(' → ')+'。判定依据为「'+result.reason+'」。');
-    steps.hidden=true;
-    row.append(item('span','','＋ '+c.title),item('span','',states[c.expected][0]));
+    const events=c.events.map(e=>t(labels[e.kind])+(e.tool||e.agent?' ['+(e.tool||e.agent)+']':'')+
+      ' ('+age(e.ts,demoTime)+')').join(' → ');
+    const steps=item('div','steps',events+L('。判定依据为「'+result.reason+'」。',' · Reason: '+t(result.reason)));
+    steps.hidden=!open.has(index);
+    const title=()=> (steps.hidden?'＋ ':'− ')+t(c.title);
+    row.append(item('span','',title()),item('span','',t(states[c.expected][0])));
     [baseline(c.events),result.state].forEach((k,i)=>{
       const ok=k===c.expected;
       scores[i]+=Number(ok);
-      row.append(item('span',ok?'pass':'fail',states[k][0]+(ok?' ✓':' ×')));
+      row.append(item('span',ok?'pass':'fail',t(states[k][0])+(ok?' ✓':' ×')));
     });
-    row.setAttribute('aria-expanded','false');
-    row.onclick=()=>{steps.hidden=!steps.hidden;row.setAttribute('aria-expanded',String(!steps.hidden));row.firstChild.textContent=(steps.hidden?'＋ ':'− ')+scenarios[index].title};
+    row.setAttribute('aria-expanded',String(!steps.hidden));
+    row.onclick=()=>{steps.hidden=!steps.hidden;row.setAttribute('aria-expanded',String(!steps.hidden));row.firstChild.textContent=title()};
     $('bench').append(row,steps);
   }
   scores.forEach((n,i)=>{
-    const box=item('div','score',i?'AgentBell · 跟踪上下文':'基线 · 只看最后一条');
+    const box=item('div','score',t(i?'AgentBell · 跟踪上下文':'基线 · 只看最后一条'));
     box.append(item('b','',n+' / '+scenarios.length));$('scores').append(box);
   });
 }
@@ -324,21 +349,25 @@ let demoRound=0;
 setInterval(()=>{if(source==='live')refresh()},3000);
 document.addEventListener('visibilitychange',()=>{if(source==='live'&&!document.hidden)refresh()});
 function trials() {
-  const runs=[];
+  const runs=[], fields=['切换次数','误报','漏报'];
   const renderComparison=()=>{
     const message=$('comparison');
-    if(!runs.every(r=>r.seconds!==null && r.inputs.every(input=>input.value!=='' && input.validity.valid))) {
-      message.textContent='两轮计时和三个计数都记录后显示差异。数据仅在本页保留。';
+    if(runs.every(r=>r.seconds===null && !r.running && r.inputs.every(x=>x.value===''))) {
+      message.textContent=L('尚无实测数据。记录仅保留在当前页面。','No measurements yet. Results stay on this page.');
       return;
     }
-    const diff=(a,b)=>a===b?'持平':(a>b?'减少 ':'增加 ')+Number(Math.abs(a-b).toFixed(1));
+    if(!runs.every(r=>r.seconds!==null && r.inputs.every(input=>input.value!=='' && input.validity.valid))) {
+      message.textContent=t('两轮计时和三个计数都记录后显示差异。数据仅在本页保留。');
+      return;
+    }
+    const diff=(a,b)=>a===b?L('持平',' unchanged'):(a>b?L('减少 ',' down '):L('增加 ',' up '))+Number(Math.abs(a-b).toFixed(1));
     const [manual,bell]=runs;
-    message.textContent='本组使用 AgentBell 后，耗时（秒）'+diff(manual.seconds,bell.seconds)+
-      manual.inputs.map((x,i)=>'，'+x.placeholder+diff(x.valueAsNumber,bell.inputs[i].valueAsNumber)).join('')+'。';
+    message.textContent=L('本组使用 AgentBell 后，耗时（秒）','With AgentBell · Time (s)')+diff(manual.seconds,bell.seconds)+
+      manual.inputs.map((x,i)=>L('，',' · ')+t(fields[i])+diff(x.valueAsNumber,bell.inputs[i].valueAsNumber)).join('')+L('。','.');
   };
   for(const title of ['逐窗查找','使用 AgentBell']) {
     const row=item('div','trial'),btn=item('button','btn','开始计时'),time=item('output','','—');
-    const record={seconds:null,inputs:[],btn};
+    const record={seconds:null,inputs:[],btn,title,heading:item('b'),running:false};
     runs.push(record);
     let start,timer;
     btn.onclick=()=>{
@@ -348,27 +377,65 @@ function trials() {
         record.inputs.forEach(x=>{x.value=''});
         time.textContent='0.0 s';
         timer=setInterval(()=>{time.textContent=((performance.now()-start)/1000).toFixed(1)+' s'},200);
-        btn.textContent='停止计时';
+        record.running=true;
       } else {
         clearInterval(timer);
         record.seconds=Number(((performance.now()-start)/1000).toFixed(1));
         time.textContent=record.seconds.toFixed(1)+' s';
         start=undefined;
-        btn.textContent='重新测量';
+        record.running=false;
       }
       for(const r of runs) if(r!==record) r.btn.disabled=start!==undefined;
-      renderComparison();
+      localize();
     };
-    row.append(item('b','',title),btn,time);
-    for (const name of ['切换次数','误报','漏报']) {
+    row.append(record.heading,btn,time);
+    for (const name of fields) {
       const input=item('input');
-      input.type='number';input.min='0';input.step='1';input.placeholder=name;
-      input.setAttribute('aria-label',title+' · '+name);
+      input.type='number';input.min='0';input.step='1';
       input.oninput=renderComparison;
       record.inputs.push(input);
-      row.append(input);
+      const label=item('label');
+      label.append(item('span','',name),input);
+      row.append(label);
     }
     $('runs').append(row);
   }
+  function localize() {
+    for(const r of runs) {
+      r.heading.textContent=t(r.title);
+      r.btn.textContent=t(r.running?'停止计时':r.seconds===null?'开始计时':'重新测量');
+      r.inputs.forEach((input,i)=>{
+        input.previousElementSibling.textContent=t(fields[i]);
+        input.setAttribute('aria-label',t(r.title)+' · '+t(fields[i]));
+      });
+    }
+    renderComparison();
+  }
+  return localize;
 }
-lab();trials();reset();
+const localizeTrials=trials();
+const translated=[...document.querySelectorAll('[data-en]')].map(el=>[el,el.textContent]);
+const listHint=$('listTitle').title;
+function localizePage(){
+  document.documentElement.lang=language.code;
+  for(const [el,zh] of translated) el.textContent=L(zh,el.dataset.en);
+  for(const el of document.querySelectorAll('.copy [lang]')) el.hidden=el.lang!==language.code;
+  $('language').lang=L('en','zh-CN');
+  $('language').textContent=L('English','中文');
+  $('dismiss').setAttribute('aria-label',L('忽略这条提醒','Dismiss this alert'));
+  $('close').setAttribute('aria-label',L('关闭','Close'));
+  $('stats').setAttribute('aria-label',L('筛选会话','Filter sessions'));
+  $('listTitle').title=L(listHint,'Active sessions include running tasks, open requests, errors and unread results. Show all to see muted sessions.');
+  lab();
+  localizeTrials();
+  notice(notices);
+  alerts?.localize();
+}
+$('language').onclick=()=>{
+  language.toggle();
+  try { localStorage.setItem('agentbell.locale',language.code); } catch {}
+  localizePage();
+  render();
+};
+localizePage();
+reset();

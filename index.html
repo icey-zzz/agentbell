@@ -11,18 +11,18 @@
 <body>
 <header><div class="wrap top">
  <div class="logo"><img src="icons/agentbell.png" alt="">AgentBell</div>
- <nav><button id="boardNav" class="on">待办中心</button><button id="labNav">对照实验</button></nav>
- <button id="guide">接入说明 <span>↗</span></button>
+ <nav><button id="boardNav" class="on" data-en="Sessions">待办中心</button><button id="labNav" data-en="Experiments">对照实验</button></nav>
+ <div class="tools"><button id="language" lang="en">English</button><button id="guide" data-en="Setup ↗">接入说明 ↗</button></div>
 </div></header>
 <main class="wrap">
 <aside id="alertBar" hidden>
  <span class="ping" aria-hidden="true">!</span><div role="status"><b id="alertTitle"></b><small id="alertInfo"></small></div>
- <button id="jump">查看会话 →</button><button id="dismiss" aria-label="忽略这条提醒">✕</button>
+ <button id="jump" data-en="View session →">查看会话 →</button><button id="dismiss" aria-label="忽略这条提醒">✕</button>
 </aside>
 <section id="board">
  <div class="intro"><div><div class="kicker" id="mode">本地演示</div>
  <h1 id="headline"></h1><p id="desc"></p></div>
- <div class="actions"><button class="btn ring" id="ring">模拟新提醒</button><button class="btn" id="notify" hidden>开启桌面提醒</button><button class="btn" id="reset">重置演示</button><button id="connect" class="btn main">＋ 接入本地文件</button></div></div>
+ <div class="actions"><button class="btn ring" id="ring" data-en="Try an alert">模拟新提醒</button><button class="btn" id="notify" hidden>开启桌面提醒</button><button class="btn" id="reset">重置演示</button><button id="connect" class="btn main" data-en="＋ Open local files">＋ 接入本地文件</button></div></div>
  <p id="notifyMsg" role="status" hidden></p>
  <p id="notice" role="status" hidden></p>
  <div class="cards" id="stats" aria-label="筛选会话"></div>
@@ -32,21 +32,22 @@
  </div>
 </section>
 <section id="lab" hidden>
- <div class="intro"><div><div class="kicker">CONTROL / 01</div><h1>只看最后一条，够吗？</h1><p>用同一批事件对比两种规则。点击用例，检查触发判断的信号。</p></div></div>
+ <div class="intro"><div><div class="kicker">CONTROL / 01</div><h1 data-en="Is the last event enough?">只看最后一条，够吗？</h1><p data-en="Compare two rules against the same events. Select a scenario to inspect the signals.">用同一批事件对比两种规则。点击用例，检查触发判断的信号。</p></div></div>
  <section class="panel trials">
-  <h2>你要多久才能找到正在等你的会话？</h2>
-  <p class="note">在两个不同 Agent 中安排相似任务，每轮准备一个真实待处理提示。开始计时后，按指定方式查找，回到正确窗口后停止计时。填写切换窗口次数、误报和漏报。下一组交换顺序重测，减少熟悉任务带来的偏差。</p>
+  <h2 data-en="How quickly can you find the session that needs you?">你要多久才能找到正在等你的会话？</h2>
+  <p class="note" data-en="Run similar tasks in two different agents. Prepare one real prompt per round. Start the timer, use the indicated method to find it, and stop when you reach the correct window. Enter your window switches, false alerts and missed alerts. Reverse the order next time to reduce practice effects.">在两个不同 Agent 中安排相似任务，每轮准备一个真实待处理提示。开始计时后，按指定方式查找，回到正确窗口后停止计时。填写切换窗口次数、误报和漏报。下一组交换顺序重测，减少熟悉任务带来的偏差。</p>
   <div id="runs"></div><p id="comparison" role="status">尚无实测数据。记录仅保留在当前页面。</p>
  </section>
- <h2>模拟事件对照</h2>
+ <h2 data-en="Simulated events">模拟事件对照</h2>
  <div class="scores" id="scores"></div>
- <p class="note">这 <span id="scenarioCount"></span> 个场景是人为构造的边界测试，包含正常对照。分数只描述本组用例，不代表真实准确率或其他产品的表现。</p>
+ <p class="note" id="scenarioCount"></p>
  <section class="panel" id="bench"></section>
 </section>
-<footer><span>AgentBell　/　0.6 alpha</span><span>本地处理　·　无模型调用　·　不执行授权</span></footer>
+<footer><span>AgentBell　/　0.6 alpha</span><span data-en="Local only · No model calls · No approvals">本地处理　·　无模型调用　·　不执行授权</span></footer>
 </main>
-<dialog id="help"><div class="panelhead"><h2>接入自己的会话</h2><button id="close" aria-label="关闭">✕</button></div>
+<dialog id="help"><div class="panelhead"><h2 data-en="Connect your sessions">接入自己的会话</h2><button id="close" aria-label="关闭">✕</button></div>
  <div class="copy">
+ <div lang="zh-CN">
  <h3>macOS 灵动岛</h3><p>双击 <code>Demo.command</code> 试用模拟会话，鼠标移到屏幕顶部的小黑条即可展开。实时使用请启动 <code>AgentBell.command</code>。点齿轮调整悬停和收起方式。点击「接入与诊断」，选择 Codex、Claude Code、Gemini CLI、Antigravity、Pi 或 TRAE 预览配置。Gemini 桌面观察仅在原生面板中可用。确认接入后，在宿主内审核 Hook，再打开新会话。</p>
  <h3>直接看进度</h3>
  <p>选择一个或多个 Codex 会话文件（rollout-*.jsonl）。普通日志只显示轮次与进度，无法可靠识别授权请求。macOS 可在选择框里按 ⇧⌘G 前往 <code>~/.codex/sessions</code>，实际目录取决于本机配置。</p>
@@ -56,9 +57,23 @@
  <h3>本地提醒</h3>
  <p>实时接入 Hook 文件后，新的待处理请求会显示在页内和标签标题上。可手动开启桌面提醒，点击后定位到看板里的对应会话。文件快照不会发提醒。浏览器可能限制本地文件通知或暂停后台刷新。</p>
  <h3>读取范围</h3><p>每次最多选 8 个文件，每个仅读末尾 2 MiB。支持文件句柄的浏览器约每 3 秒复查，其他浏览器显示一次性快照。截断、写入延迟或缺失事件可能影响判断。重置或关页后停止查看。</p>
- <button class="btn main" id="choose">选择 JSONL 文件</button>
+ </div>
+ <div lang="en" hidden>
+ <h3>On macOS</h3>
+ <p>Double-click <code>Demo.command</code> for sample sessions. Hover over the dark strip at the top of your screen to expand it. For live sessions, launch <code>AgentBell.command</code>. Adjust hover and collapse behavior under the gear icon. Open setup to preview hooks for Codex, Claude Code, Gemini CLI, Antigravity, Pi or TRAE. Gemini desktop monitoring requires the native panel. After setup, review the hooks in each agent and open a new session.</p>
+ <h3>View progress</h3>
+ <p>Choose one or more Codex session logs (<code>rollout-*.jsonl</code>). Logs show turns and progress but cannot reliably detect approvals. In the macOS file picker, press ⇧⌘G and enter <code>~/.codex/sessions</code> or your custom directory.</p>
+ <h3>Track approvals and subtasks</h3>
+ <p>Choose <code>~/.agentbell/signals.jsonl</code>. Codex requests can be handled automatically, so they appear under Verify. Explicit prompts from Claude Code, Gemini CLI, Pi, TRAE and generic hooks can trigger alerts. Antigravity shows activity, errors and turn endings only.</p>
+ <p>To add another agent, start with <code>adapters/example.json</code>. <a href="docs/adapters.md" target="_blank" rel="noopener">Generic hook guide</a></p>
+ <h3>Local alerts</h3>
+ <p>With a live hook file, new prompts appear on this page and in the tab title. Enable desktop alerts to jump to the matching session on this dashboard. Snapshots do not trigger alerts. Browsers may limit file notifications or pause background updates.</p>
+ <h3>File access</h3>
+ <p>Choose up to eight files. Only the last 2 MiB of each file are analyzed for events. Browsers that support file handles check every three seconds. Others show a snapshot. Truncated, delayed or missing events may affect results. Reset or close this page to stop monitoring.</p>
+ </div>
+ <button class="btn main" id="choose" data-en="Choose JSONL files">选择 JSONL 文件</button>
  </div>
 </dialog>
 <input id="files" type="file" accept=".jsonl,.ndjson" multiple hidden>
-<script src="engine.js"></script><script src="cases.js"></script><script src="alerts.js"></script><script src="app.js"></script>
+<script src="engine.js"></script><script src="cases.js"></script><script src="shared-i18n.js"></script><script src="web-i18n.js"></script><script src="alerts.js"></script><script src="app.js"></script>
 </body></html>

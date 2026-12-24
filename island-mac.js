@@ -1,5 +1,6 @@
 // One nonactivating AppKit panel. No web view, global event taps or screen capture.
 function createIslandPanel(target,iconFor,statusButton) {
+  const tr=BellNative.t;
   const panel=$.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(0,0,140,28),$.NSWindowStyleMaskNonactivatingPanel,$.NSBackingStoreBuffered,false);
   panel.opaque=false;
@@ -65,14 +66,14 @@ function createIslandPanel(target,iconFor,statusButton) {
     cat.image=image;
   }
   function glyph(symbol,x,y,w,h,tint,description='') {
-    const img=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(symbol,description);
+    const img=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription(symbol,tr(description));
     const icon=$.NSImageView.imageViewWithImage(img);
     icon.frame=rect(x,y,w,h);
     icon.contentTintColor=color(tint);
     canvas.addSubview(icon);
   }
-  function label(text,x,y,w,size,fg=white,weight=0,align=0) {
-    const t=$.NSTextField.labelWithString(text);
+  function label(text,x,y,w,size,fg=white,weight=0,align=0,literal=false) {
+    const t=$.NSTextField.labelWithString(literal?text:tr(text));
     t.font=$.NSFont.systemFontOfSizeWeight(size,weight);
     t.textColor=color(fg);
     t.alignment=align;
@@ -83,17 +84,18 @@ function createIslandPanel(target,iconFor,statusButton) {
   }
   function button(action,text,x,y,w,h,row,bg=fill,fg=white,size=13,description=text) {
     if(bg!==null) box(x,y,w,h,Math.min(11,h/2),bg);
-    const b=$.NSButton.buttonWithTitleTargetAction(text,target,'islandAction:');
+    description=tr(description);
+    const b=$.NSButton.buttonWithTitleTargetAction(tr(text),target,'islandAction:');
     b.frame=rect(x,y,w,h);
     b.bordered=false;
     if(action==='collapse') {
-      b.image=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription('chevron.up','收起');
+      b.image=$.NSImage.imageWithSystemSymbolNameAccessibilityDescription('chevron.up',tr('收起'));
       b.imagePosition=$.NSImageOnly;
     }
     b.font=$.NSFont.systemFontOfSizeWeight(size,0.23);
     b.contentTintColor=color(fg);
     b.tag=++generation;
-    b.accessibilityLabel=(row?row.name+' · ':'')+(action==='collapse'?'收起':description);
+    b.accessibilityLabel=(row?row.name+' · ':'')+(action==='collapse'?tr('收起'):description);
     if(description && !text) b.toolTip=description;
     buttons.set(generation,{action,row,button:b});
     canvas.addSubview(b);
@@ -114,16 +116,16 @@ function createIslandPanel(target,iconFor,statusButton) {
       r.state==='wait'?({ReviewPrompt:'等待审阅',BrowserPrompt:'等待浏览器',InputPrompt:'等待你回应'}[r.prompt]||(r.input?'等待你回应':'等待工具授权')):BellMenu.names[r.state]);
     const tone=r.muted?gray:r.unread && r.state==='done'?0x76baff:status[r.state];
     const quick=slim && r.closable;
-    const title=label(r.name,76,top-1,slim?162:246,slim?14:16,white,0.32);
+    const title=label(r.name,76,top-1,slim?162:246,slim?14:16,white,0.32,0,true);
     if(r.short) title.toolTip=r.name;
     const sub=top+(slim?19:23);
-    const agent=r.sourceName||provider.name;
+    const agent=tr(r.sourceName||provider.name);
     const source=r.short ? agent+' · '+r.short : agent;
     const providerLabel=label(source+'  ·',76,sub,180,12,gray);
     providerLabel.toolTip=source;
     const offset=Math.min(180,Math.ceil(providerLabel.fittingSize.width))+3;
     label(state,76+offset,sub,slim?258-offset:122,12,tone,0.15);
-    const ageText=r.duration || r.age+(r.state==='wait'?'':'前');
+    const ageText=BellNative.duration(r.duration || r.age+(r.state==='wait'?'':'前'));
     const linked=r.route && !v.demo;
     label(ageText+(!v.detail?'  ›':''),slim?239:330,top+1,slim?92:140,12,gray,0,right);
     const visit=v.demo?'模拟定位':r.route==='app'?'切回应用  ↗':r.route?'回到会话  ↗':v.readOnly?'查看进度':r.unread?'查看详情':'手动定位';
@@ -135,14 +137,17 @@ function createIslandPanel(target,iconFor,statusButton) {
         button('file','',336,top,34,36,r,null,white,13,hint);
       }
       const go=button(r.muted?'restore':'visit',r.muted?'恢复提醒':visit,376,top+3,96,30,r,fill,white,12);
-      if(r.route==='app') go.toolTip='只切回正在运行的应用，不切换会话';
-      else if(linked && !r.muted) go.toolTip='回到 '+({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route]+' · 点会话名查看进度';
+      if(r.route==='app') go.toolTip=tr('只切回正在运行的应用，不切换会话');
+      else if(linked && !r.muted) {
+        const app=({codex:'Codex',iterm:'iTerm2',orca:'Orca'})[r.route];
+        go.toolTip=BellNative.english?'Return to '+app+' · Click the title for progress':'回到 '+app+' · 点会话名查看进度';
+      }
     } else if(v.detail) {
       label(r.reason,20,y+65,450,12,gray);
       box(20,y+89,452,30,8,0x182333);
       glyph('bell',30,y+97,14,14,0xb7d7ff,'提醒');
-      const notice=label('提醒 · '+r.notice,52,y+95,410,12,0xb7d7ff,0.12);
-      notice.toolTip=r.notice;
+      const notice=label(tr('提醒')+' · '+tr(r.notice),52,y+95,410,12,0xb7d7ff,0.12);
+      notice.toolTip=tr(r.notice);
       if(v.timeline.length) {
         line(y+132);
         v.timeline.forEach((entry,i)=>{
@@ -169,7 +174,7 @@ function createIslandPanel(target,iconFor,statusButton) {
     const x=432;
     box(x,y+11,36,21,10.5,on?0x34c759:0x47474c);
     box(x+(on?17:2),y+13,17,17,8.5,0xffffff);
-    button(action,'',18,y,454,42,null,null,white,13,title+(on?'，已开启':'，已关闭'));
+    button(action,'',18,y,454,42,null,null,white,13,tr(title)+(BellNative.english?(on?', on':', off'):(on?'，已开启':'，已关闭')));
   }
   function options(labels,actions,index,y,w) {
     const left=468-w*labels.length;
@@ -221,7 +226,7 @@ function createIslandPanel(target,iconFor,statusButton) {
         BellIsland.delays.indexOf(p.delay),y+86,52);
     }
     const footer=v.height-60;
-    const y=footer-134;
+    const y=footer-177;
     function choices(key,labels,top,w) {
       const values=AgentBell.windows[key];
       options(labels,values.map(n=>key+'-'+n),values.indexOf(p[key]),top,w);
@@ -232,17 +237,20 @@ function createIslandPanel(target,iconFor,statusButton) {
     choices('keep',['30 分钟','2 小时','24 小时'],y+43,72);
     setting('list.bullet','每页最多显示',y+86);
     choices('limit',['3 条','5 条','8 条'],y+86,72);
+    setting('globe','语言',y+129);
+    options(['English','简体中文'],['language-en','language-zh'],BellNative.english?0:1,y+129,90);
     line(footer);
     const source=v.demo?'模拟会话':controls.recent?'近 24 小时 · 只读':controls.peers?'Codex 与其他助手 · 只读':v.readOnly?(controls.following?'当前 Codex 会话 · 只读':'Codex 日志 · 只读'):'本地 Hook 信号';
     label(source,20,footer+7,214,12,gray);
-    const {state,text,hint,time}=controls.version;
-    label(time+' 已检查',230,footer+7,107,11,gray,0,center);
+    const {state,text,time}=controls.version;
+    const hint=BellNative.english?controls.version.hint.replace('面板脚本 · 运行中','Panel · Running').replace('本地','Local').replace(/未知/g,'Unknown'):controls.version.hint;
+    label(BellNative.english?'Checked '+time:time+' 已检查',230,footer+7,107,11,gray,0,center);
     const tint=state==='same'?status.busy:state==='changed'?amber:gray;
     const icon=state==='same'?'checkmark.circle':state==='changed'?'arrow.clockwise.circle':'questionmark.circle';
     glyph(icon,22,footer+32,15,15,tint);
     label(text,40,footer+29,206,12,tint,0.12).toolTip=hint;
     button('checkVersion','重新检查',242,footer+25,83,27,null,null,0xb7d7ff,12,
-      '重新检查本地版本，'+text).toolTip=hint;
+      BellNative.english?'Check version, '+tr(text):'重新检查本地版本，'+text).toolTip=hint;
     if(!v.demo) button('setup','接入与诊断  ›',352,footer+12,118,32,null,fill,white,13);
   }
   function topBar(v,w,{band,catWidth,countWidth},inMenu) {
@@ -254,19 +262,19 @@ function createIslandPanel(target,iconFor,statusButton) {
     if(!cat) glyph('bell.fill',v.open?21:catX,mid-9,18,18,amber,'AgentBell');
     if(!v.open) {
       label(String(v.running),w-countWidth,mid-9,countWidth,12,v.running?status.busy:gray,0.3,center);
-      const waiting=catWaiting?' · 等你回应 '+v.waiting:'';
-      const expand=button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话'+waiting+'，展开');
+      const waiting=catWaiting?' · '+tr('等你回应')+' '+v.waiting:'';
+      const expand=button('expand','',0,0,w,band,null,null,white,13,BellNative.english?v.running+' running'+waiting+', expand':'执行中 '+v.running+' 个会话'+waiting+'，展开');
       // Keep the meaning available on hover without spending a menu-bar slot.
-      expand.toolTip=v.running+' running'+waiting+' · 点击展开';
+      expand.toolTip=v.running+' running'+waiting+(BellNative.english?' · Click to expand':' · 点击展开');
     } else {
       label('AgentBell',48,mid-9,80,13,white,0.3);
-      const moreX=inMenu?w-152:114;
+      const moreX=inMenu?w-169:114;
       glyph('ellipsis.circle',moreX+7,mid-9,18,18,gray);
       button('more','',moreX,0,32,band,null,null,white,13,'更多 · 会话来源、操作和退出');
       const back=v.settings;
-      glyph(back?'chevron.left':'gearshape',w-108,mid-9,18,18,gray);
-      label(back?'返回':'设置',w-87,mid-9,36,12,gray,0.15);
-      button(back?'return':'settings','',w-115,0,68,band,null,null,white,13,back?'返回':'设置');
+      glyph(back?'chevron.left':'gearshape',w-125,mid-9,18,18,gray);
+      label(back?'返回':'设置',w-104,mid-9,56,12,gray,0.15);
+      button(back?'return':'settings','',w-132,0,86,band,null,null,white,13,back?'返回':'设置');
       button('collapse','⌃',w-45,mid-12,30,24,null,null,gray,14);
     }
   }
@@ -276,7 +284,7 @@ function createIslandPanel(target,iconFor,statusButton) {
     const screen=win && ObjC.unwrap(win.screen) ? win.screen : $.NSScreen.screens.objectAtIndex(0);
     const anchor=inMenu && BellIsland.menuGeometry(screen.visibleFrame,win.frame);
     const available=inMenu?anchor.top-screen.visibleFrame.origin.y-anchor.band:screen.visibleFrame.size.height;
-    const v=state.layout(view,demo,now,available-16,controls.islandMode);
+    const v=state.layout(view,demo,now,available-16,controls.islandMode,tr);
     const g=anchor || BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
       screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea,v.running);
     v.readOnly=view.readOnly;
@@ -285,7 +293,7 @@ function createIslandPanel(target,iconFor,statusButton) {
     height=g.band+(v.open?v.height:0);
     const x=inMenu?g.x:v.open?Math.round(g.center-width/2):g.compactX;
     const reduced=Boolean($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
-    const key=JSON.stringify([g,v,demo,view.canDiscover,view.recent,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
+    const key=JSON.stringify([BellNative.english,g,v,demo,view.canDiscover,view.recent,v.open?view.step:0,v.settings?[state.prefs,controls,reduced]:null]);
     if(key===stamp) return;
     stopRing();
     const old=canvas;
@@ -343,28 +351,28 @@ function createIslandPanel(target,iconFor,statusButton) {
     function tab(key,title,x,width,hint) {
       const selected=v.tab===key;
       const b=button(key,title,x,7,width,34,null,null,selected?white:gray,14);
-      b.toolTip=hint;
+      b.toolTip=tr(hint);
       if(selected) box(x+12,48,width-24,2,1,white);
     }
-    tab('active','活跃  '+v.active,8,80,'执行中、未解决的请求、未读结果和异常');
-    tab('todo','待处理  '+v.count,88,94,'明确的交互提示和到期提醒');
-    tab('all','全部  '+v.total,182,80,'当前会话，包括暂时空闲和静音的会话');
+    tab('active',tr('活跃')+'  '+v.active,8,80,'执行中、未解决的请求、未读结果和异常');
+    tab('todo',tr('待处理')+'  '+v.count,88,94,'明确的交互提示和到期提醒');
+    tab('all',tr('全部')+'  '+v.total,182,80,'当前会话，包括暂时空闲和静音的会话');
     if(view.canDiscover) {
-      if(v.readOnly) label('只读',268,14,48,12,gray,0.25,right);
+      if(v.readOnly) label('只读',255,14,68,12,gray,0.25,right);
       const recent=button('recent','汇总近 24 小时',330,9,140,30,null,fill,white,12);
-      recent.toolTip='只读查看近期 Codex 日志和已接入的助手，切换后暂停桌面提醒';
+      recent.toolTip=tr('只读查看近期 Codex 日志和已接入的助手，切换后暂停桌面提醒');
     } else if(v.readOnly) label(view.recent?'近 24 小时 · 只读':'只读进度',310,14,160,12,gray,0.25,right);
     if(v.demo) label('演示模式',340,14,130,12,amber,0.25,right);
     if(v.summary) {
       box(20,56,452,28,8,0x182333);
-      const recap=label(v.summary,30,61,432,12,0xb7d7ff,0.18);
-      recap.toolTip=v.summary;
+      const recap=label(BellNative.recap(v.summary),30,61,432,12,0xb7d7ff,0.18);
+      recap.toolTip=BellNative.recap(v.summary);
     }
     if(!v.rows.length) {
       const message=!v.total?(v.hasSignals?'暂时没有新任务':v.readOnly?'等待会话进度':'等待接入'):
         v.tab==='active'?'暂时没有活跃会话':'暂时没有需要回应的会话';
       label(message,20,73,452,15,white,0.25,center);
-      if(v.total) button('all','查看全部 '+v.total+' 个会话',156,103,180,28);
+      if(v.total) button('all',BellNative.english?'Show all ('+v.total+')':'查看全部 '+v.total+' 个会话',156,103,180,28);
       else if(v.hasSignals) label('收到新进度后，会话会自动出现',20,105,452,12,gray,0,center);
       else if(v.readOnly) label('近 24 小时未读到有效的轮次信号',20,105,452,12,gray,0,center);
       else button('setup','接入与诊断',174,103,144,28);
@@ -375,7 +383,7 @@ function createIslandPanel(target,iconFor,statusButton) {
     });
     if(v.footer) {
       line(v.height-41);
-      if(v.demo) button('advance',BellMenu.demoButtons[view.step]+'  ›',10,v.height-35,140,28,null,null,amber,12);
+      if(v.demo) button('advance',tr(BellMenu.demoButtons[view.step])+'  ›',10,v.height-35,140,28,null,null,amber,12);
       if(v.pages>1) {
         if(v.page) button('prev','上一页',262,v.height-35,72,27,null,fill,white,12);
         label((v.page+1)+' / '+v.pages,336,v.height-30,60,12,gray,0,center);

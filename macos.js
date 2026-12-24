@@ -119,9 +119,10 @@ function createReader(path, logName = '', follow = false, decodeIndex = null) {
 }
 
 function run(argv) {
+  const t=BellNative.t;
   const currentPath=argv[1]==='--current' ?
     ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('AGENTBELL_CURRENT_LOG')) : '';
-  if(argv[1]==='--current' && !currentPath) throw Error('没有找到当前会话');
+  if(argv[1]==='--current' && !currentPath) throw Error('No current session found. 没有找到当前会话。');
   const root = argv[0], timing=argv[1]==='--timing-test', testing=timing || argv[1]==='--self-test';
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -168,7 +169,7 @@ function run(argv) {
   }
   function hostPicker(hosts) {
     const picker=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(0,0,270,28),false);
-    for(const h of hosts) picker.addItemWithTitle(AgentBell.providers[h.source].name);
+    for(const h of hosts) picker.addItemWithTitle(t(AgentBell.providers[h.source].name));
     const index=hosts.findIndex(h=>h.installed && !h.active && !h.error);
     if(index>=0) picker.selectItemAtIndex(index);
     return picker;
@@ -176,10 +177,10 @@ function run(argv) {
   function dialog(title,body,buttons=['知道了'],accessory) {
     app.activateIgnoringOtherApps(true);
     const alert=$.NSAlert.alloc.init;
-    alert.messageText=title;
-    alert.informativeText=body;
+    alert.messageText=t(title);
+    alert.informativeText=t(body);
     if(accessory) alert.accessoryView=accessory;
-    for(const label of buttons) alert.addButtonWithTitle(label);
+    for(const label of buttons) alert.addButtonWithTitle(t(label));
     return Number(alert.runModal)-1000;
   }
   function onboarding(first=false) {
@@ -193,13 +194,13 @@ function run(argv) {
       if(first && hosts.some(h=>h.active)) return;
       for(const h of hosts) if(h.source==='gemini-app' && h.active)
         h.state=BellDesktop.probe(true).status;
-      const summary=hosts.map(h=>AgentBell.providers[h.source].name+'   ·   '+
-        (h.installed?'已检测到':'未检测到')+'   ·   '+h.state+
-        (h.last?'\n最近采集于 '+new Date(h.last).toLocaleString():'')).join('\n\n');
+      const summary=hosts.map(h=>t(AgentBell.providers[h.source].name)+'   ·   '+
+        t(h.installed?'已检测到':'未检测到')+'   ·   '+t(h.state)+
+        (h.last?'\n'+t('最近采集于')+' '+new Date(h.last).toLocaleString(BellNative.english?'en':'zh-CN'):'')).join('\n\n');
       const picker=hostPicker(hosts);
-      const choice=dialog('AgentBell   /   '+(first?'接入你的第一个 Agent':'接入与诊断'),
-        summary+(hosts.some(h=>h.orca)?'\n\n✓ 已有 Orca 配置，会一并保留。':'')+
-        '\n\n选择一个来源预览设置。仅在确认后更改。',['关闭','预览配置'],picker);
+      const choice=dialog('AgentBell   /   '+t(first?'接入你的第一个 Agent':'接入与诊断'),
+        summary+(hosts.some(h=>h.orca)?'\n\n'+t('✓ 已有 Orca 配置，会一并保留。'):'')+
+        '\n\n'+t('选择一个来源预览设置。仅在确认后更改。'),['关闭','预览配置'],picker);
       if(choice!==1) return;
       const host=hosts[Number(picker.indexOfSelectedItem)];
       if(host.error) {dialog('无法读取配置','请检查 JSON 格式、目录和文件权限。');return;}
@@ -211,8 +212,8 @@ function run(argv) {
         else if(label!==0) return;
       }
       const plan=helper(args);
-      if(!plan.changed) {dialog('无需更改',plan.summary);return;}
-      if(dialog('确认配置差异',plan.summary,['取消',host.managed?'断开接入':'开始接入'])!==1) return;
+      if(!plan.changed) {dialog('无需更改',BellNative.preview(plan.summary));return;}
+      if(dialog('确认配置差异',BellNative.preview(plan.summary),['取消',host.managed?'断开接入':'开始接入'])!==1) return;
       helper([...args,'--apply',plan.token]);
       desktopCheck=0;
       dialog('设置已更新',host.source==='gemini-app'?(host.managed?'已停用桌面观察。':'只观察生成指示。请在系统设置 → 隐私与安全性 → 辅助功能中自行核对运行 AgentBell 的宿主，重启后检查接入与诊断。'):
@@ -268,7 +269,8 @@ function run(argv) {
     m.autoenablesItems = false;
     return m;
   }
-  function entry(m, label, action, icon) {
+  function entry(m, label, action, icon, literal=false) {
+    if(!literal) label=t(label);
     const e = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(label,action || null,'');
     if (action) e.target = target;
     e.enabled = !!action;
@@ -279,6 +281,10 @@ function run(argv) {
   // A single delivery path per prompt. Hover timers run only while a transition is pending.
   // A separate preferences domain keeps presentation choices out of the osascript host.
   const defaults=testing ? null : $.NSUserDefaults.alloc.initWithSuiteName('app.agentbell.desktop');
+  // Self-tests use an explicit baseline, independent of the user's locale and defaults.
+  const systemLanguage=ObjC.unwrap($.NSLocale.preferredLanguages.firstObject);
+  let liveLanguage=testing?'zh':BellNative.select(ObjC.unwrap(defaults.stringForKey('language')),systemLanguage);
+  BellNative.use(liveLanguage);
   const finderLaunch=!testing && ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('AGENTBELL_FINDER'))==='1';
   let lastOpen='';
   let saved,marks;
@@ -339,6 +345,16 @@ function run(argv) {
   }
   function applySetting(action) {
     const p=sheet.prefs;
+    if(action==='language-en' || action==='language-zh') {
+      const language=action.slice(-2);
+      BellNative.use(language);
+      if(!demo) {
+        liveLanguage=language;
+        if(defaults) defaults.setObjectForKey($(language),'language');
+      }
+      refresh();
+      return;
+    }
     if(action==='view-island' || action==='view-menu') {
       setPlacement(action==='view-island',true);
       return;
@@ -536,20 +552,20 @@ function run(argv) {
     } catch {}
     routesFor=null;
     lastSweep=0;
-    dialog('无法安全定位','会话可能已关闭或移动，或终端已被复用。请回到 '+AgentBell.providers[row.source].name+' 手动查看 '+row.name+'。');
+    dialog('无法安全定位',BellNative.english?'Session unavailable or terminal reused. Find '+row.name+' in '+t(AgentBell.providers[row.source].name)+'.':'会话可能已关闭或移动，或终端已被复用。请回到 '+AgentBell.providers[row.source].name+' 手动查看 '+row.name+'。');
     refresh();
   }
   function rename(sender) {
     const key=ObjC.unwrap(sender.representedObject);
     if(testing || demo || !current.all.some(r=>r.id===key)) return;
     const alert=$.NSAlert.alloc.init;
-    alert.messageText='设置会话别名';
-    alert.informativeText='只在本次启动中显示。留空恢复默认名称。';
+    alert.messageText=t('设置会话别名');
+    alert.informativeText=t('只在本次启动中显示。留空恢复默认名称。');
     const names=logs.length ? logAliases : aliases;
     const field=$.NSTextField.alloc.initWithFrame($.NSMakeRect(0,0,270,26));
     field.stringValue=names.get(key)||'';
     alert.accessoryView=field;
-    alert.addButtonWithTitle('取消');alert.addButtonWithTitle('保存');
+    alert.addButtonWithTitle(t('取消'));alert.addButtonWithTitle(t('保存'));
     app.activateIgnoringOtherApps(true);
     if(Number(alert.runModal)!==1001) return;
     const name=ObjC.unwrap(field.stringValue).trim();
@@ -558,8 +574,8 @@ function run(argv) {
     refresh();
   }
   function draw(view,now) {
-    const mode = demo ? '演示模式' : recent ? '近期会话 · 只读' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
-    const badge = BellMenu.badge(view,islandMode,demo);
+    const mode = t(demo ? '演示模式' : recent ? '近期会话 · 只读' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号');
+    const badge = BellMenu.badge(view,islandMode,demo,t);
     const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,view.waiting,warning,view.summary,view.note,sheet.prefs.titles,
       view.all.map(r=>[r.id,r.name,r.short,r.route,r.routeKey,r.binding,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.notice,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
@@ -568,25 +584,25 @@ function run(argv) {
     button.image = iconFor('agentbell',20,view.waiting) || image(view.symbol,'AgentBell');
     button.imagePosition = $.NSImageLeft;
     button.title = badge.text ? '\u2009'+badge.text : '';
-    button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary+'\n点击查看会话';
+    button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary+'\n'+t('点击查看会话');
     button.accessibilityLabel = 'AgentBell · '+badge.label+' · '+mode;
-    entry(m,'AgentBell   /   '+mode+(demo?'':' · 近 24 小时'));
+    entry(m,'AgentBell   /   '+mode+(demo?'':' · '+t('近 24 小时')));
     entry(m,view.summary);
-    if (view.note) entry(m,view.note);
+    if (view.note) entry(m,BellNative.note(view.note));
     if (warning) entry(m,warning);
     function addSession(parent,r) {
       const provider=AgentBell.providers[r.source||'codex'];
-      const agent=r.sourceName||provider.name;
-      const elapsed=BellMenu.age(r.ts,now);
-      const label=[BellMenu.names[r.state],agent,r.short?r.name+' · '+r.short:r.name,elapsed].join('   ');
-      const row=entry(parent,label);
+      const agent=t(r.sourceName||provider.name);
+      const elapsed=BellNative.duration(BellMenu.age(r.ts,now));
+      const label=[t(BellMenu.names[r.state]),agent,r.short?r.name+' · '+r.short:r.name,elapsed].join('   ');
+      const row=entry(parent,label,null,null,true);
       row.image=iconFor(r.source,17) || image(BellMenu.symbols[r.state],agent);
       const sub = menu();
       entry(sub,r.reason);
-      entry(sub,'提醒 · '+r.notice);
+      entry(sub,t('提醒')+' · '+t(r.notice));
       if(!demo) {
-        const route={codex:'Codex · 实验性',iterm:'iTerm2',orca:'Orca',app:agent}[r.route];
-        if(route) entry(sub,(r.route==='app'?'切回应用 · ':'回到会话 · ')+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
+        const route={codex:t('Codex · 实验性'),iterm:'iTerm2',orca:'Orca',app:agent}[r.route];
+        if(route) entry(sub,t(r.route==='app'?'切回应用':'回到会话')+' · '+route,'focus:','arrow.up.forward.app').representedObject=$(JSON.stringify([r.routeKey,r.binding]));
         else entry(sub,'无法定位 · 请按来源和编号手动查找');
       }
       if(!demo && sheet.prefs.titles)
@@ -600,14 +616,14 @@ function run(argv) {
       }
       sub.addItem($.NSMenuItem.separatorItem);
       for (const e of r.history.slice().reverse()) {
-        entry(sub,AgentBell.labels[e.kind]+'    '+BellMenu.age(e.ts,now));
+        entry(sub,t(AgentBell.labels[e.kind])+'    '+BellNative.duration(BellMenu.age(e.ts,now)));
       }
       row.enabled = true;
       row.submenu = sub;
     }
     if(view.all.length) {
       m.addItem($.NSMenuItem.separatorItem);
-      const more=entry(m,'会话操作 · '+view.all.length,null,'clock');
+      const more=entry(m,t('会话操作')+' · '+view.all.length,null,'clock');
       const all=menu();
       for(const row of view.all) addSession(all,row);
       more.enabled=true;
@@ -649,7 +665,7 @@ function run(argv) {
     try {
       const host = Application.currentApplication();
       host.includeStandardAdditions = true;
-      host.displayNotification('有会话需要查看，请点击菜单栏的小猫。',{withTitle:'AgentBell'});
+      host.displayNotification(t('有会话需要查看，请点击菜单栏的小猫。'),{withTitle:'AgentBell'});
       return 'system';
     } catch {
       alerts = false;
@@ -715,7 +731,7 @@ function run(argv) {
     const info=BellDesktop.probe(desktopEnabled);
     if(!info.pid) {geminiSince=0;return null;}
     if(!geminiSince) geminiSince=now;
-    return {id:'gemini-app:live',source:'gemini-app',name:'正在生成 · 应用级',
+    return {id:'gemini-app:live',source:'gemini-app',name:t('正在生成 · 应用级'),
       events:[{kind:'BackgroundWork',ts:now}],pid:info.pid};
   }
   // A nested poll while waiting for a helper could swallow a new reminder.
@@ -730,7 +746,7 @@ function run(argv) {
     let feed,signals,rollouts;
     try {
       if (demo) {
-        feed=BellMenu.example(step);
+        feed=BellMenu.example(step,t);
         for(const s of feed.sessions) if(demoResolved.has(s.id))
           s.events.push({kind:'PostToolUse',ts:now,tool:'build'});
       }
@@ -757,7 +773,7 @@ function run(argv) {
     const list=demo?demoList:localList;
     const reminderTime=Date.now();
     current = BellMenu.snapshot(feed,now,inbox,reminderTime,{
-      list,selected:!!logs.length && !recent,prefs:sheet.prefs,detail:sheet.detail
+      list,translate:t,selected:!!logs.length && !recent,prefs:sheet.prefs,detail:sheet.detail
     });
     const visible=current.inspected?current.all.concat(current.inspected):current.all;
     current.step=step;
@@ -784,9 +800,21 @@ function run(argv) {
         catch {routes={};warning='定位信息不可用，请检查接入与诊断';}
         routesFor=signals;routeScope=scope;lastSweep=now;
       }
-      BellMenu.nameHooks(rows,routes,peers?logAliases:aliases,titles,seenTitles);
+      BellMenu.nameHooks(rows,routes,peers?logAliases:aliases,titles,seenTitles,t);
       for(const row of logRows) BellMenu.bindRoute(row,routes,logKeys.get(row.id));
       if(!testing) for(const row of rows) BellDesktop.attach(row,routes[row.id]?.app);
+    }
+    // Only generated placeholders change language. Never infer a title's origin
+    // from its text, which may coincide with any UI label.
+    const logLabel=id=>id.replace(/^日志 /,'Log ').replace(/^当前会话$/,'Current session');
+    if(current.readOnly && BellNative.english) for(const row of visible) {
+      if(row.source!=='codex') continue;
+      if(row.short) {
+        if(!recent && row.short===row.id) row.short=logLabel(row.short);
+        continue;
+      }
+      if(recent && rollouts?.has(row.id)) row.name=t('会话')+' · '+row.id.slice(6,14);
+      else if(!recent && row.name===row.id) row.name=logLabel(row.id);
     }
     if(desktop) {
       const row=visible.find(r=>r.id===desktop.id);
@@ -834,6 +862,7 @@ function run(argv) {
     islandMode=sheet.prefs.island && !menuLaunch;
     demoResolved.clear();
     demo = useDemo;
+    BellNative.use(liveLanguage);
     recent=peers=useRecent;
     recentReaders.clear();
     hiddenLogs.clear();
@@ -872,8 +901,8 @@ function run(argv) {
     panel.allowsMultipleSelection = true;
     panel.allowedFileTypes = ['jsonl'];
     panel.showsHiddenFiles = true;
-    panel.message = '选择 1 至 8 份 Codex 会话日志。只在本地查看进度，不会发起授权。';
-    panel.prompt = '查看进度';
+    panel.message = t('选择 1 至 8 份 Codex 会话日志。只在本地查看进度，不会发起授权。');
+    panel.prompt = t('查看进度');
     if (testing) {
       if (Number($.NSModalResponseOK)!==1) throw Error('Unexpected open panel result flag');
       switchSource(false,[scratch]);
@@ -921,7 +950,7 @@ function run(argv) {
       'tick:':method(function(){
         ticks++;
         if (testing && testQuit) {
-          actionsMenu.performActionForItemAtIndex(actionsMenu.indexOfItemWithTitle('退出 AgentBell'));
+          actionsMenu.performActionForItemAtIndex(actionsMenu.indexOfItemWithTitle(t('退出 AgentBell')));
         } else {refresh();checkFinder();}
       }),
       'mouseEntered:':method(function(){hoverIsland(true);}),
@@ -986,6 +1015,7 @@ function run(argv) {
       const text = pad + lines.join('\n')+'\n';
       assert($(text).writeToFileAtomicallyEncodingError(scratch,true,$.NSUTF8StringEncoding,null),'write temporary fixture');
     }
+    assert(typeof systemLanguage==='string','macOS preferred language');
     assert(current.note.includes('等待接入'),'missing feed');
     const sample={source:'codex',id:'codex:0123456789ab',name:'sample'};
     const at=Date.now();
@@ -1040,6 +1070,12 @@ function run(argv) {
     }
     click('设置…');
     assert(atTop() && sheet.settings && find('return') && find('view-menu'),'settings from menu');
+    press('language-en');
+    assert(sheet.settings && ObjC.unwrap(find('setup').title)==='Connections  ›' &&
+      Number(actionsMenu.indexOfItemWithTitle('Quit AgentBell'))>=0 &&
+      ObjC.unwrap(item.button.toolTip).includes('Local hooks'),'English panel, menu and tooltip');
+    press('language-zh');
+    assert(ObjC.unwrap(find('setup').title)==='接入与诊断  ›','switch back without restarting');
     assert(version.state==='same' && find('checkVersion'),'launcher bytes match disk');
     const firstCheck=version;
     refresh();
@@ -1097,6 +1133,9 @@ function run(argv) {
     assert(atTop() && !alerts && sheet.prefs.hover && islandMode && !sheet.open,'settings restored');
     click('试用模拟会话');
     press('settings');
+    press('language-en');
+    assert(liveLanguage==='zh' && current.all.some(r=>r.name.startsWith('Refactor payments')),'isolated English demo');
+    press('language-zh');
     assert(version.state==='same' && find('checkVersion'),'demo can check local desktop code');
     press('delay-3');
     press('idle-5');
@@ -1277,6 +1316,10 @@ function run(argv) {
     logAliases.set('日志 1','示例任务');
     refresh();
     assert(current.rows[0].name==='示例任务' && find('titles'),'log alias and title preference');
+    press('language-en');
+    assert(current.rows[0].name==='示例任务' && current.rows[0].id==='日志 1' &&
+      current.rows[0].short==='Log 1','English metadata preserves the alias and internal ID');
+    press('language-zh');
     press('titles');
     assert(!sheet.prefs.titles && !readTitles && current.rows[0].name==='日志 1','hide titles');
     press('titles');
@@ -1373,7 +1416,7 @@ function run(argv) {
     testQuit = true;
     app.run;
     assert(didQuit,'actual run loop and Quit');
-    return 'PASS AgentBell macOS · status button, shared cards, paging, recent scope, screen edge, settings, desktop version, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
+    return 'PASS AgentBell macOS · status button, shared cards, paging, recent scope, screen edge, bilingual settings, desktop version, stale clicks, mode switching, timer, menus, bounded UTF-8, rollout, titles, Quit';
   }
   try {
     revealMenuOnly();

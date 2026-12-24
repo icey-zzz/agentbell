@@ -19,7 +19,7 @@ Never attach real conversation files, commands, tokens, configuration backups, f
 Fork the repository, make a branch from `main` and keep the change focused. Use Node.js 22 or later. No package install is needed.
 
 ```sh
-node --test test.cjs integration.test.cjs web-alerts.test.cjs
+node --test test.cjs integration.test.cjs web-alerts.test.cjs native-i18n.test.cjs web-i18n.test.cjs
 ```
 
 For macOS changes, also run the native checks.
@@ -30,6 +30,10 @@ For macOS changes, also run the native checks.
 ```
 
 For web changes, open `index.html` locally at narrow and wide viewport sizes. Filter for failures, simulate a new prompt, jump to the matching row and simulate the tool result. Check the badge and verify that the demo does not ask for notification permission.
+
+The public preview lives in `docs/index.html`. Keep it self-contained and fictional. Test both languages, the Inbox filter, the simulated reply and replay with reduced motion enabled. The Mac ZIP includes the offline dashboard at the root and excludes the public preview.
+
+Before packaging, run `sh scripts/test-package-release.sh` on a Mac to check the file list, permissions, checksum and reproducibility. Use `sh scripts/package-release.sh v0.6.0-alpha.1 /path/to/fresh-folder` with the intended version and an empty output folder.
 
 ## Keep agent integrations safe
 

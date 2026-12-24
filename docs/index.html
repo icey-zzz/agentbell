@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentBell — A menu bar cat for coding agents</title>
+  <meta name="description" content="See which coding agent is waiting for you. A local macOS menu bar companion for Codex, Claude Code, Gemini CLI, Antigravity, Pi and TRAE.">
+  <meta property="og:title" content="AgentBell · A menu bar cat for coding agents">
+  <meta property="og:description" content="Find the session that needs a reply. Try the interactive demo in your browser.">
+  <meta property="og:image" content="https://icey-zzz.github.io/agentbell/menu-en.png">
+  <meta property="og:image:alt" content="The Mac panel with five sample sessions and one approval prompt">
+  <meta property="og:url" content="https://icey-zzz.github.io/agentbell/">
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="assets/agentbell.png">
+  <link rel="stylesheet" href="site.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+<header class="wrap">
+  <a class="logo" href="./"><img src="assets/agentbell.png" width="38" height="38" alt="">AgentBell</a>
+  <nav>
+    <a href="#setup" data-zh="上手指南">Quick start</a>
+    <a href="#faq" data-zh="常见问题">FAQ</a>
+    <button id="language" type="button" lang="zh-CN">中文</button>
+    <a class="repo" href="https://github.com/icey-zzz/agentbell">GitHub ↗</a>
+  </nav>
+</header>
+<main>
+  <section class="wrap hero">
+    <div class="intro">
+      <p class="eyebrow" data-zh="为 macOS 菜单栏而生">FOR THE MAC MENU BAR</p>
+      <h1><span data-zh="谁在等你？">Many agents.</span><br><em data-zh="看一眼小猫。">One little bell.</em></h1>
+      <p class="lead" data-zh="同时开着好几个编程助手？橙点亮起时，点小猫看谁在等你回应。能确认目标时，直接跳回原来的会话。">See which coding agent needs a reply, how long it’s been waiting, and jump back when the session can be located.</p>
+      <a class="download" href="https://github.com/icey-zzz/agentbell/releases/download/v0.6.0-alpha.1/AgentBell-v0.6.0-alpha.1.zip">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+        <span data-zh="下载 Mac 预览版">Download for Mac</span>
+      </a>
+      <p class="meta"><a href="https://github.com/icey-zzz/agentbell/releases/tag/v0.6.0-alpha.1">v0.6.0-alpha.1</a> · <span data-zh="本机运行 · 无模型调用">Local only · No model calls</span></p>
+    </div>
+    <div class="preview" id="demo">
+      <div class="desktop">
+        <div class="menubar" aria-hidden="true"><b>Finder</b><span>File</span><span>Edit</span><i></i><svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M1 4q8-6 16 0M4 7q5-4 10 0M7 10q2-2 4 0M9 12v1"/></svg> 9:41</div>
+        <div class="panel">
+          <button type="button" id="cat" aria-expanded="true" aria-controls="sessions">
+            <span class="avatar"><img src="assets/agentbell.png" width="24" height="24" alt=""><img src="assets/left.png" width="24" height="24" alt="" hidden><img src="assets/right.png" width="24" height="24" alt="" hidden></span>
+            <span id="running">2</span>
+          </button>
+          <div id="sessions"></div>
+        </div>
+        <button id="retry" type="button"><span aria-hidden="true">↻</span> <span data-zh="重播演示">Replay demo</span></button>
+      </div>
+      <p class="hint" role="status"></p>
+      <noscript>The preview needs JavaScript. You can also download the ZIP and open Demo.command.</noscript>
+    </div>
+  </section>
+  <section class="wrap providers" aria-label="Integrations">
+    <span><img src="assets/codex.png" alt="">Codex</span>
+    <span><img src="assets/claude.png" alt="">Claude Code</span>
+    <span><img src="assets/gemini.png" alt="">Gemini CLI</span>
+    <span><img src="assets/antigravity.png" alt="">Antigravity</span>
+    <span><img src="assets/pi.png" alt="">Pi</span>
+    <span><img src="assets/trae.png" alt="">TRAE</span>
+  </section>
+  <section class="wrap below" id="setup">
+    <h2 data-zh="从演示到真实会话">Try it on your Mac</h2>
+    <ol>
+      <li><h3 data-zh="先试试小猫">Meet the cat</h3>
+        <p data-zh="解压 ZIP，双击 Demo.command。试着处理一个模拟请求，看橙点消失。演示无需 Node.js 或 API 密钥。">Unzip the download and open <code>Demo.command</code>. Resolve a sample prompt to clear the dot. No Node.js or API key needed for the demo.</p></li>
+      <li><h3 data-zh="看看自己的任务">See your sessions</h3>
+        <p data-zh="退出演示，保留解压目录。安装 Node.js 22+ 后，双击 Install.command，再从访达打开 AgentBell.app。默认只读，不发授权提醒。">Quit the demo and keep the folder. With Node.js 22+ installed, open <code>Install.command</code>, then <code>AgentBell.app</code> in Finder. It starts in read-only mode without approval alerts.</p></li>
+      <li><h3 data-zh="按需开启提醒">Connect an agent</h3>
+        <p data-zh="点「⋯ → 接入与诊断」预览并确认所需的 Hook，再按助手提示完成信任。选「返回本地信号」，在设置里开启提醒。">Go to <b>⋯ → Connections</b> to review the hooks. Confirm trust in your agent if prompted. Choose <b>Switch to local hooks</b> and enable alerts in Settings.</p></li>
+    </ol>
+    <a class="guide" href="https://github.com/icey-zzz/agentbell#connect-your-agents" data-zh="查看完整接入说明 ↗">Read the setup guide ↗</a>
+  </section>
+  <section class="wrap below" id="faq">
+    <h2 data-zh="常见问题">Good to know</h2>
+    <details><summary data-zh="为什么显示 0 还有橙点？">Why is there an orange dot next to zero?</summary>
+      <p data-zh="执行数不含等你回应的任务。橙点表示收到了明确的交互提示。仅待核实的请求、已忽略和延后中的提醒都不亮点。">The running count excludes sessions waiting for you. The dot marks an explicit prompt. Unconfirmed, snoozed and dismissed requests stay quiet.</p></details>
+    <details><summary data-zh="能自动同意授权，或者替我输入命令吗？">Can it approve requests or type for me?</summary>
+      <p data-zh="不会。小猫只观察进度。能核对目标时，它可以请求切回会话或应用。支持程度因宿主而异，找不到目标时会提示手动定位。">No. You always answer in the agent itself. AgentBell can return to a verified session or app where supported. Otherwise it shows how to find the task manually.</p></details>
+    <details><summary data-zh="它会读取和上传什么？">What stays on my Mac?</summary>
+      <p data-zh="网站演示只用虚构数据。桌面端在本机处理状态和标题，不上传、不调用模型。共享屏幕前可关闭会话标题。">The website uses fictional sessions. The desktop app processes events and titles locally, with no uploads or model calls. You can hide titles before sharing your screen.</p></details>
+    <details><summary data-zh="下载的是已签名的应用吗？">Is this a signed Mac app?</summary>
+      <p data-zh="这是开源脚本预览版，未经 Apple 公证。请先核对发行页的校验值和源码。如果 Mac 阻止运行，可打开解压后的 index.html 体验本地看板。">This preview ships as open-source scripts without Apple notarization. Review the source and release checksums first. If macOS blocks the launcher, try the extracted <code>index.html</code> in your browser.</p></details>
+  </section>
+</main>
+<footer class="wrap"><a class="logo" href="./"><img src="assets/agentbell.png" width="28" height="28" alt="">AgentBell</a>
+  <a href="https://github.com/icey-zzz/agentbell/issues" data-zh="反馈问题 ↗">Feedback ↗</a><a href="assets/LICENSE">MIT</a><a href="assets/NOTICE.md" data-zh="图标许可">Credits</a>
+</footer>
+</body></html>

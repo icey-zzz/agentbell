@@ -24,7 +24,8 @@ function page(mode='granted') {
   }
   const create=vm.runInNewContext(script+'\ncreateAlerts',{AgentBell,document,Notification,window:{Notification}});
   let redraws=0;
-  const alerts=create(assert.fail,()=>redraws++);
+  const language=require('./web-i18n.js').create('zh-CN');
+  const alerts=create(assert.fail,()=>redraws++,language);
   function refresh(turn,source='live',hook=true) {
     const events=[{kind:'PermissionPrompt',ts:now,turn}];
     const row={id:'private-id',name:'private-name',hook,...AgentBell.classify(events,now)};
@@ -32,7 +33,7 @@ function page(mode='granted') {
     return alerts.explain(row,now,source);
   }
   alerts.update([],now,'live',true);
-  return {refresh,elements,sent,redraws:()=>redraws};
+  return {refresh,elements,sent,redraws:()=>redraws,toggle(){language.toggle();alerts.localize()}};
 }
 
 test('Web alerts keep the original channel across redraws and changes to notification settings',async()=>{
@@ -86,4 +87,19 @@ test('Demo, ordinary logs and snapshots never send a desktop notification',()=>{
     assert.equal(elements.notify.hidden,true);
     assert.equal(sent.length,0);
   }
+});
+
+test('switching languages does not resend alerts or expose session names on the desktop', async()=>{
+  const {elements,refresh,sent,toggle}=page();
+  await elements.notify.onclick();
+  toggle();
+  assert.equal(elements.notify.textContent,'Turn off alerts');
+  assert.match(refresh('one'),/^[^一-鿿]+$/);
+  assert.equal(sent.length,1);
+  assert.doesNotMatch(sent[0].text,/private|[一-鿿]/);
+  assert.match(elements.alertTitle.textContent,/private-name · Needs attention/);
+  toggle();
+  refresh('one');
+  assert.match(elements.alertTitle.textContent,/有会话需要查看/);
+  assert.equal(sent.length,1);
 });

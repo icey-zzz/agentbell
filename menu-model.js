@@ -102,7 +102,7 @@ const BellMenu = ((engine, examples) => {
 
   // SessionEnd removes the private locator. Keep only a title already shown
   // in this view, never a terminal handle, ID for navigation or raw path.
-  function nameHooks(rows,targets,aliases,show,seen=new Map()) {
+  function nameHooks(rows,targets,aliases,show,seen=new Map(),t=s=>s) {
     const visible=new Set(rows.map(r=>r.id));
     for(const key of seen.keys()) if(!show || !visible.has(key)) seen.delete(key);
     for(const row of rows) {
@@ -111,18 +111,19 @@ const BellMenu = ((engine, examples) => {
       delete row.short;
       const short=row.id.split(':').pop().slice(0,8);
       if(!show) {
-        row.name='会话 · '+short;
+        row.name=t('会话')+' · '+short;
         continue;
       }
       const title=cleanTitle(target?.title);
       const ended=row.history.at(-1)?.kind==='SessionEnd';
-      if(title) seen.set(row.id,target.summary?'摘要 · '+title:title);
+      if(title) seen.set(row.id,target.summary?{summary:title}:title);
       else if(!ended) seen.delete(row.id);
-      const name=aliases.get(row.id) || seen.get(row.id) || target?.label;
+      const cached=seen.get(row.id);
+      const name=aliases.get(row.id) || (cached?.summary?t('摘要')+' · '+cached.summary:cached) || target?.label;
       if(name) {
         row.name=name;
         row.short=short;
-      }
+      } else if(!row.history.at(-1)?.label && row.name==='会话 · '+short) row.name=t('会话')+' · '+short;
     }
   }
 
@@ -181,23 +182,23 @@ const BellMenu = ((engine, examples) => {
   // Freeze simulated time so the scenarios remain repeatable with the menu open.
   const demoTime = 1_800_000_000_000;
   const demoButtons = ['模拟新授权请求','模拟工具返回','模拟任务结束','重置演示'];
-  function example(step) {
-    const sessions=examples.demo().map(s=>({...s,name:s.name+' · '+s.short}));
+  function example(step,t=s=>s) {
+    const sessions=examples.demo().map(s=>({...s,name:t(s.name)+' · '+s.short}));
     if (step>0) {
       const kinds = ['UserPromptSubmit','PermissionPrompt','PostToolUse','Stop'];
       const events=kinds.slice(0,step+1).map((kind,i)=>({kind,ts:demoTime-(step-i)*1000,tool:'check'}));
-      sessions.push({id:'check',source:'claude',name:'发布前检查',events});
+      sessions.push({id:'check',source:'claude',name:t('发布前检查'),events});
     }
     return {sessions,note:''};
   }
 
   // The running count follows the cat when the notch strip is hidden.
   // Keep the attention count separate so a prompt never looks like work in progress.
-  function badge(view,islandMode,demo=false) {
+  function badge(view,islandMode,demo=false,t=s=>s) {
     const value=islandMode ? view.title : String(view.counts.busy);
-    const label=islandMode ? '需关注 '+(value||'0') : '执行中 '+value;
-    return {text:demo ? ('演示 '+value).trim() : value,
-      label:label+(view.waiting?' · 等你回应 '+view.waiting:'')};
+    const label=islandMode ? t('需关注')+' '+(value||'0') : t('执行中')+' '+value;
+    return {text:demo ? (t('演示')+' '+value).trim() : value,
+      label:label+(view.waiting?' · '+t('等你回应')+' '+view.waiting:'')};
   }
 
   function snapshot(feed, now, inbox, reminderTime=now, options={}) {
@@ -235,8 +236,9 @@ const BellMenu = ((engine, examples) => {
     const active=rows.filter(r=>engine.isActive(r,now));
     const needs=active.filter(r=>engine.attention.includes(r.state));
     const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
-    const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') :
-      hasSignals?'暂时没有新任务':'近 24 小时暂无信号';
+    const t=options.translate || (s=>s);
+    const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+t(names[k])).join('   ') :
+      t(hasSignals?'暂时没有新任务':'近 24 小时暂无信号');
     return {all:rows,active,inspected,hasSignals,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,waiting,
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};

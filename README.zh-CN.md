@@ -2,9 +2,9 @@
 
 同时开了几个编程助手，开会回来先看哪个？AgentBell 在 Mac 屏幕顶部列出等你回应的会话，显示等待时间和原因。能确认目标时，点一下就能回到对应窗口。
 
-**[下载当前源码 ZIP](https://github.com/icey-zzz/agentbell/archive/refs/heads/main.zip)** · [English](README.md) · [验证记录](VALIDATION.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+**[免安装，在线试试小猫](https://icey-zzz.github.io/agentbell/)** · [下载 Mac 预览版 ZIP](https://github.com/icey-zzz/agentbell/releases/download/v0.6.0-alpha.1/AgentBell-v0.6.0-alpha.1.zip) · [English](README.md) · [验证记录](VALIDATION.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
 
-在 Mac 上解压后双击 **Demo.command** 就能体验。无需安装依赖、配置 API Key 或调用模型。
+线上演示只用虚构数据。也可以在 Mac 上解压 [v0.6.0-alpha.1](https://github.com/icey-zzz/agentbell/releases/tag/v0.6.0-alpha.1)，双击 **Demo.command** 体验原生面板。演示无需 Node.js、API 密钥或助手账号。
 
 **灵动岛收起时，数字表示正在执行的会话数，橙点表示有助手在等你回应。** 即使数字是 0，也可能有任务卡在授权。点小猫，再点「待处理」就能看到。
 
@@ -12,7 +12,13 @@
 
 ## 先用一分钟试试
 
-上方 ZIP 对应 `main` 分支的 v0.6 alpha。旧发行包 v0.4.0-alpha.4 只支持 Codex 和 Claude Code。在解压后的目录中运行以下命令，保留终端窗口。切换模式前先点「⋯ → 退出 AgentBell」。
+**日常使用**　把解压后的目录放到固定位置。有 Node.js 22+ 的 Mac 可以双击 **Install.command**，再从访达打开 **AgentBell.app**。启动器默认只读。需要授权提醒时请先[接入助手](#接入日常环境)。
+
+**切换语言**　首次打开跟随系统或浏览器语言。原生面板点「设置 → 语言」，离线看板点语言按钮。两处偏好分别保存在本机。Mac 演示里的切换仅当次有效。
+
+预览版包含未经签名的脚本。请先核对[发行页的校验值和源码](https://github.com/icey-zzz/agentbell/releases/tag/v0.6.0-alpha.1)。若 macOS 拦截启动，可先用[在线演示](https://icey-zzz.github.io/agentbell/)或打开解压后的 `index.html`。
+
+要从终端运行，请在解压后的目录中执行以下命令，保留终端窗口。切换模式前先点「⋯ → 退出 AgentBell」。
 
 | 想试什么 | 怎么打开 |
 | --- | --- |

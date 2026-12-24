@@ -28,8 +28,8 @@ const BellIsland = ((engine) => {
     return action==='visit' && row.route===latest.route && row.binding===latest.binding &&
       row.routeKey===latest.routeKey;
   }
-  const safeName = (row,demo,all) => demo ? row.name.split(' · ')[0] :
-    all ? row.name : '会话 · '+row.id.split(':').pop().slice(0,8);
+  const safeName = (row,demo,all,t=s=>s) => demo ? row.name.split(' · ')[0] :
+    all ? row.name : t('会话')+' · '+row.id.split(':').pop().slice(0,8);
   function elapsed(ts,now) {
     const seconds=Math.max(0,Math.floor((now-ts)/1000));
     if(seconds<60) return seconds+' 秒';
@@ -188,10 +188,10 @@ const BellIsland = ((engine) => {
       this.focusId=fresh.id;
       return true;
     }
-    layout(view,demo,now,maxHeight,islandMode=this.prefs.island) {
+    layout(view,demo,now,maxHeight,islandMode=this.prefs.island,t=s=>s) {
       const todo=view.all.filter(pending);
       if(this.settings) {
-        const rows=(demo?2:3)+(islandMode?3:0)+3;
+        const rows=(demo?2:3)+(islandMode?3:0)+4;
         return {open:true,settings:true,demo,count:todo.length,height:113+43*rows};
       }
       if(!this.open) return {open:false,count:todo.length,running:view.all.filter(r=>r.state==='busy').length};
@@ -216,7 +216,7 @@ const BellIsland = ((engine) => {
       const page=detail?0:this.page;
       const reveal=!!detail || !this.automatic;
       const rows=list.slice(page*capacity,(page+1)*capacity).map(r=>({
-        id:r.id,token:token(r),name:safeName(r,demo,reveal),source:r.source,short:reveal?r.short:undefined,
+        id:r.id,token:token(r),name:safeName(r,demo,reveal,t),source:r.source,short:reveal?r.short:undefined,
         state:r.state,sourceName:r.sourceName,prompt:r.prompt,route:r.route,routeKey:r.routeKey,binding:r.binding,muted:r.muted,age:elapsed(r.ts,now),
         unread:r.unread,closable:r.closable && !r.reminder && !r.muted,
         duration:detail && view.readOnly && r.progress && r.progress.start<=(r.progress.end||now) &&

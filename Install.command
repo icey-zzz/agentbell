@@ -11,7 +11,7 @@ for bin in /opt/homebrew/bin/node /usr/local/bin/node; do
   if [ ! -x "$node_bin" ] && [ -x "$bin" ]; then node_bin=$bin; fi
 done
 if [ ! -x "$node_bin" ] || ! "$node_bin" -e 'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)'; then
-  echo '需要 Node.js 22 或更高版本。' >&2; exit 1
+  echo 'Requires Node.js 22 or newer. 需要 Node.js 22 或更高版本。' >&2; exit 1
 fi
 case "${1-}" in
   '') dir="$HOME/Applications" ;;
@@ -22,7 +22,7 @@ mkdir -p "$dir"
 dir=$(cd "$dir" && pwd -P)
 dest="$dir/AgentBell.app"
 if [ -e "$dest" ] || [ -L "$dest" ]; then
-  echo "已存在 ${dest}，未覆盖。需要重装时请先移走旧版启动器。" >&2
+  echo "The launcher already exists. Move it before reinstalling. 已存在 ${dest}，未覆盖。需要重装时请先移走旧版启动器。" >&2
   exit 1
 fi
 stage=$(mktemp -d "$dir/.agentbell-installer.XXXXXXXX")
@@ -79,7 +79,7 @@ set -eu
 cd -P "$(dirname "$0")/../Helpers"
 helper='AgentBell Panel.app'
 if [ ! -x "$helper/Contents/Resources/start" ] || [ ! -x "$helper/Contents/Resources/node" ]; then
-  /usr/bin/osascript -e 'display alert "AgentBell" message "找不到启动脚本或 Node.js。请移走旧启动器，在 AgentBell 项目目录重新运行 Install.command。"'
+  /usr/bin/osascript -e 'display alert "AgentBell" message "Missing launcher script or Node.js. Move the old launcher and rerun Install.command. 找不到启动脚本或 Node.js。请移走旧启动器，在 AgentBell 项目目录重新运行 Install.command。"'
   exit 1
 fi
 # A user-initiated reopen only signals the running panel. Never send a
@@ -90,4 +90,10 @@ OPEN
 chmod 755 "$contents/MacOS/AgentBell" "$helper/MacOS/AgentBell"
 mv -n "$bundle" "$dir/"
 [ ! -d "$bundle" ] || exit 1
+echo "Double-click AgentBell.app to open recent sessions. Keep the project folder in place."
 echo "双击 ${dest} 打开或唤回近期会话。请保留 AgentBell 项目目录。"
+# Show the installed cat after a double-click install. Leave the first launch
+# (and any access to local sessions) to the user. Custom installs stay headless.
+if [ "$#" -eq 0 ] && [ -t 1 ]; then
+  /usr/bin/open -R "$dest" || echo "Open ~/Applications in Finder. 请在访达打开 ~/Applications。"
+fi
