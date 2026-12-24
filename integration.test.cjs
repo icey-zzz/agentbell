@@ -575,14 +575,63 @@ test('Menu-only counts all running sessions, even off-page, independently of att
   add('request');
   add('finished','Stop');
   const waiting=update().view;
-  assert.deepEqual(menuModel.badge(waiting,false),{text:'0',label:'执行中 0'});
-  assert.deepEqual(menuModel.badge(waiting,true),{text:'1',label:'需关注 1'});
+  assert.deepEqual(menuModel.badge(waiting,false),{text:'0',label:'执行中 0 · 等你回应 1'});
+  assert.deepEqual(menuModel.badge(waiting,true),{text:'1',label:'需关注 1 · 等你回应 1'});
   for(let i=0;i<15;i++) add('busy-'+i,'UserPromptSubmit').source=i%2?'codex':'claude';
   const active=update().view;
   assert.ok(active.hidden>0);
-  assert.deepEqual(menuModel.badge(active,false),{text:'15',label:'执行中 15'});
+  assert.deepEqual(menuModel.badge(active,false),{text:'15',label:'执行中 15 · 等你回应 1'});
   assert.equal(menuModel.badge(active,true).text,'1');
   assert.equal(menuModel.badge(active,false,true).text,'演示 15');
+});
+test('Cat marks confirmed prompts across pages, once per session, independently of banner delivery',()=>{
+  const {add,update}=harness();
+  add('auto','PermissionRequest');
+  add('failure','StopFailure');
+  assert.equal(update().view.waiting,0);
+  for(const kind of ['InputPrompt','ReviewPrompt','BrowserPrompt']) add(kind,kind);
+  for(let i=0;i<12;i++) add('other-'+i);
+  const task=add('last');
+  task.events.push(event('InputPrompt',1));
+  const {view,opened}=update(1,false);
+  assert.equal(opened,false);
+  assert.equal(view.waiting,16);
+  assert.equal(menuModel.badge(view,false).text,'0');
+  task.events.push(event('Stop',2));
+  assert.equal(update(2,false).view.waiting,15);
+  assert.equal(update(120002,false).view.waiting,0);
+});
+test('A muted prompt stays unmarked alongside an unrelated verification until the snooze expires',()=>{
+  const {add,box,update}=harness();
+  const task=add('parallel');
+  task.events[0].call='a';
+  const first=update().view;
+  assert.equal(first.waiting,1);
+  box.mute(first.all[0],base,true);
+  assert.equal(update(1).view.waiting,0);
+  task.events.push(event('PermissionRequest',20,{call:'b'}));
+  const mixed=update(20).view;
+  assert.equal(mixed.all[0].state,'wait');
+  assert.equal(mixed.all[0].pending.length,2);
+  assert.equal(mixed.waiting,0);
+  assert.equal(update(60000).view.waiting,1);
+  task.events.push(event('PostToolUse',60001,{call:'a'}));
+  assert.equal(update(60001).view.waiting,0);
+  task.events.push(event('PermissionPrompt',60002,{call:'b'}));
+  assert.equal(update(60002).view.waiting,1);
+});
+test('Recent read-only view shows an explicit peer prompt on first load without a new notification',()=>{
+  const feed=menuModel.withPeers({sessions:[]},{sessions:[
+    {id:'claude:a',source:'claude',events:[event('PermissionPrompt')]}
+  ]},true);
+  const box=new Inbox();
+  const view=menuModel.snapshot(feed,base,box);
+  assert.deepEqual(view.added,[]);
+  assert.equal(view.waiting,1);
+  box.mute(view.all[0],base);
+  assert.equal(menuModel.snapshot(feed,base+1,box).waiting,0);
+  box.restore(view.all[0]);
+  assert.equal(menuModel.snapshot(feed,base+2,box).waiting,1);
 });
 function aggregate() {
   const list=new SessionList(),inbox=new Inbox(),feed={sessions:[]};
@@ -862,6 +911,7 @@ test('A manual reminder may surface a verification without turning it into an ap
   const due=update(60001);
   assert.equal(due.opened,true);
   assert.equal(due.layout.rows[0].state,'verify');
+  assert.equal(due.view.waiting,0);
   assert.equal(update(66000).opened,false);
 });
 test('Buttons identify the rendered request and route, not just the session',()=>{

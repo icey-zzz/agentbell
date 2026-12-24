@@ -196,7 +196,8 @@ const BellMenu = ((engine, examples) => {
   function badge(view,islandMode,demo=false) {
     const value=islandMode ? view.title : String(view.counts.busy);
     const label=islandMode ? '需关注 '+(value||'0') : '执行中 '+value;
-    return {text:demo ? ('演示 '+value).trim() : value,label};
+    return {text:demo ? ('演示 '+value).trim() : value,
+      label:label+(view.waiting?' · 等你回应 '+view.waiting:'')};
   }
 
   function snapshot(feed, now, inbox, reminderTime=now, options={}) {
@@ -223,16 +224,20 @@ const BellMenu = ((engine, examples) => {
     const counts=Object.fromEntries(order.map(state=>[state,0]));
     for (const row of rows) counts[row.state]++;
     const added=inbox.update(rows,reminderTime);
+    let waiting=0;
     for(const r of rows) {
       r.muted=inbox.status(r,reminderTime);
       r.reminder=inbox.hasReminder(r);
+      // A new, unconfirmed request must not unmute a different prompt.
+      // In a waiting row, requests contains only explicit prompts, pending contains both.
+      if(r.state==='wait' && !inbox.status({id:r.id,requests:r.requests},reminderTime)) waiting++;
     }
     const active=rows.filter(r=>engine.isActive(r,now));
     const needs=active.filter(r=>engine.attention.includes(r.state));
     const state=needs[0]?.state || rows.find(r=>!r.muted)?.state;
     const summary=rows.length ? order.filter(k=>counts[k]).map(k=>counts[k]+' '+names[k]).join('   ') :
       hasSignals?'暂时没有新任务':'近 24 小时暂无信号';
-    return {all:rows,active,inspected,hasSignals,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,
+    return {all:rows,active,inspected,hasSignals,rows:rows.slice(0,maxRows),hidden:Math.max(0,rows.length-maxRows),added,counts,waiting,
       title:needs.length ? String(needs.length) : '',
       symbol:symbols[state] || 'bell',summary,note:feed.note || ''};
   }

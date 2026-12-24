@@ -226,10 +226,29 @@ function run(argv) {
     }
   }
   const artwork=new Map();
-  function iconFor(name,size) {
+  // Draw inside a fresh image. The plain cat is shared with idle and dismissed states.
+  function dottedCat(icon,size) {
+    const marked=$.NSImage.alloc.initWithSize($.NSMakeSize(size,size));
+    marked.lockFocus;
+    try {
+      icon.drawInRect($.NSMakeRect(0,0,size,size));
+      $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.16,0.08,0.06,1).setFill;
+      $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(size-7,size-7,7,7)).fill;
+      $.NSColor.colorWithSRGBRedGreenBlueAlpha(1,0.49,0.04,1).setFill;
+      $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(size-6,size-6,5,5)).fill;
+    } finally {marked.unlockFocus;}
+    return marked;
+  }
+  function iconFor(name,size,waiting=false) {
     if(!Object.hasOwn(AgentBell.providers,name) && !['agentbell','left','right'].includes(name)) return null;
     name=AgentBell.providers[name]?.icon||name;
-    const key=name+size;
+    const key=name+size+(waiting?'-waiting':'');
+    if(waiting && !artwork.has(key)) {
+      const plain=iconFor(name,size);
+      if(!plain) return null;
+      try {artwork.set(key,dottedCat(plain,size));}
+      catch {artwork.set(key,plain);}
+    }
     if(!artwork.has(key)) {
       const icon=$.NSImage.alloc.initWithContentsOfFile(root+'/icons/'+name+'.png');
       if(!ObjC.unwrap(icon)) return null;
@@ -541,12 +560,12 @@ function run(argv) {
   function draw(view,now) {
     const mode = demo ? '演示模式' : recent ? '近期会话 · 只读' : peers ? 'Codex 与其他助手 · 只读' : following ? '当前会话 · 只读' : logs.length ? '所选日志' : '本地信号';
     const badge = BellMenu.badge(view,islandMode,demo);
-    const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,warning,view.summary,view.note,sheet.prefs.titles,
+    const stamp = JSON.stringify([mode,step,alerts,islandMode,badge.text,view.waiting,warning,view.summary,view.note,sheet.prefs.titles,
       view.all.map(r=>[r.id,r.name,r.short,r.route,r.routeKey,r.binding,BellMenu.age(r.ts,now),r.state,r.muted,r.reason,r.notice,r.history.map(e=>[e.kind,e.ts,BellMenu.age(e.ts,now)])])]);
     if (stamp === previous) return;
     const m = menu();
     const button = item.button;
-    button.image = iconFor('agentbell',20) || image(view.symbol,'AgentBell');
+    button.image = iconFor('agentbell',20,view.waiting) || image(view.symbol,'AgentBell');
     button.imagePosition = $.NSImageLeft;
     button.title = badge.text ? '\u2009'+badge.text : '';
     button.toolTip = 'AgentBell · '+badge.label+' · '+mode+'\n'+view.summary+'\n点击查看会话';
@@ -1014,6 +1033,11 @@ function run(argv) {
     assert(ObjC.unwrap(find('expand').toolTip)==='0 running · 点击展开','empty running count');
     for(const name of ['agentbell','left','right',...Object.keys(AgentBell.providers)])
       assert(iconFor(name,20)?.isValid,'bundled icon '+name);
+    for(const size of [18,20,24]) for(const name of ['agentbell','left','right']) {
+      const marked=iconFor(name,size,true);
+      assert(marked!==iconFor(name,size) && marked.isValid && marked.size.width===size &&
+        marked.size.height===size && marked===iconFor(name,size,true),'separate fixed-size waiting artwork');
+    }
     click('设置…');
     assert(atTop() && sheet.settings && find('return') && find('view-menu'),'settings from menu');
     assert(version.state==='same' && find('checkVersion'),'launcher bytes match disk');
@@ -1169,6 +1193,7 @@ function run(argv) {
     signal('PermissionPrompt');
     click('返回本地信号');
     assert(current.title==='1' && !current.added.length,'no replay on attach');
+    assert(current.waiting===1 && item.button.image.isEqual(iconFor('agentbell',20,true)),'silent first prompt marks cat');
     assert(current.rows[0].notice.includes('首次读取'),'first read explains suppressed alert');
     click('开启桌面提醒');
     signal('PostToolUse');
@@ -1185,6 +1210,7 @@ function run(argv) {
       Number(sub.indexOfItemWithTitle('提醒 · '+current.rows[0].notice))>=0,'island and menu share the alert explanation');
     sub.performActionForItemAtIndex(sub.indexOfItemWithTitle('本次忽略'));
     assert(current.title==='' && current.rows[0].state==='wait','dismiss without approving');
+    assert(!current.waiting && item.button.image.isEqual(iconFor('agentbell',20)),'dismiss clears cat dot');
     signal('Stop','中'.repeat(720000)+'\n');
     click('立即刷新');
     assert(current.counts.done===1 && current.note.includes('2 MiB'),'read bounded tail');
@@ -1213,10 +1239,13 @@ function run(argv) {
       'showing a delivery attempt does not resend the banner');
     press('back');
     assert(badgeText()==='0' && current.title==='1' && sheet.tab==='active' && !sheet.automatic,'banner leaves open list alone');
+    assert(item.button.bounds.size.width===idleWidth && item.button.image.isEqual(iconFor('agentbell',20,true)) &&
+      ObjC.unwrap(item.button.toolTip).includes('等你回应 1'),'waiting dot preserves zero and menu width');
     pressCat();
     assert(!island.panel.visible,'no duplicate island');
     click('显示灵动岛');
     assert(island.panel.visible && !sheet.open,'mode switch does not replay');
+    assert(ObjC.unwrap(find('expand').toolTip).includes('0 running · 等你回应 1'),'collapsed island announces prompt');
     assert(current.rows[0].notice.includes('已请求系统通知'),'switching modes preserves the original channel');
     press('expand');
     press('todo');

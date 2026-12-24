@@ -1,26 +1,27 @@
 # AgentBell
 
-**Find the coding agent waiting for you.** A small panel at the top of your Mac brings together local Codex, Claude Code, Gemini CLI, Antigravity, Pi and TRAE sessions. Check why a task needs attention, see how long it has waited, and return to the right window when a verified target is available.
+**Which coding agent is waiting for you?** One cat in your Mac menu bar tracks Codex, Claude Code, Gemini CLI, Antigravity, Pi and TRAE. Click it to see who needs a reply, how long they’ve waited and where to return. Everything stays on your Mac.
 
-[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+**[Download the current source ZIP](https://github.com/icey-zzz/agentbell/archive/refs/heads/main.zip)** · [Quick start](#quick-start) · [简体中文](README.zh-CN.md) · [Validation](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-![AgentBell cat and simulated sessions across four providers](docs/island.png)
+Extract the ZIP and double-click **Demo.command** on macOS. No setup, API key or model calls. The interface uses Chinese labels.
+
+**The number on the compact strip counts running sessions. The orange dot means someone needs a reply, even at zero.** Click **待处理** (Waiting) to see the request.
+
+<img src="docs/island.png" width="492" alt="AgentBell menu with a waiting prompt and four more simulated sessions">
 
 ## Quick start
 
-For the v0.6 alpha with the top panel, use **Code → Download ZIP** on the **main** branch and extract the entire folder. The older alpha.4 release covers Codex and Claude Code. The interface currently uses Chinese labels. No npm install, API key, or model call is needed for either demo.
+The ZIP above tracks `main` (v0.6 alpha). The older v0.4.0-alpha.4 release only covers Codex and Claude Code. Run the commands below from the extracted folder. Keep the terminal open and quit via **⋯ → 退出 AgentBell** before trying another mode.
 
 | Try it | What to open |
 | --- | --- |
-| Any desktop browser | Open the extracted [index.html](index.html) locally. Select **模拟新提醒** and follow **查看会话** to the newly flagged session. |
-| macOS top panel | Double-click [Demo.command](Demo.command) or run the command below. Keep the terminal open. Choose **⋯ → 退出 AgentBell** in the panel to quit. |
-| Live monitoring | Use Node.js 22+ and follow [Connect your agents](#connect-your-agents). |
+| Mac menu bar demo | `./AgentBell.command --demo --menu` uses synthetic sessions. Click the cat, then **待处理 → 模拟定位 → 模拟已处理** to resolve the sample prompt and clear the dot. |
+| Your Codex sessions | `./AgentBell.command --recent --menu` (Mac, Node.js 22+). Click the cat, then **全部** (All) for recent sessions including idle ones. Read-only, no hooks required, no approval alerts. |
+| Desktop browser demo | Open the extracted `index.html` locally. Click **模拟新提醒** (Simulate) and **查看会话** (View session). |
+| Interaction alerts | [Connect your agents](#connect-your-agents) to receive supported prompts. Codex logs alone cannot confirm approvals. |
 
-```sh
-./AgentBell.command --demo
-```
-
-Try **模拟新授权请求** in the panel. The waiting count goes from one to two. Choose **模拟定位** and **模拟已处理** on a request. The remaining card stays visible. The menu bar starts at **演示 3** because it also counts one unverified request and one failure. The demo uses synthetic signals and never opens a real session or posts a system notification.
+**Demo.command** opens the top panel. The compact strip counts running sessions. In this mode the separate menu bar badge counts all sessions needing attention, including failures and requests awaiting verification.
 
 ## Follow this Codex thread
 
@@ -49,6 +50,8 @@ Use **⋯ → 退出 AgentBell** to quit. Remove the launcher to uninstall it. H
 The check compares the desktop scripts loaded at startup with the same files on disk. Hover over the result for both short fingerprints. It never contacts GitHub, downloads updates or restarts the panel. Hooks, the web dashboard and icons are outside this check.
 
 ## Menu bar only
+
+The dot stays inside the cat icon. Hover to see how many sessions need a reply. Only explicit prompts show a dot, including those already present on first load. Snoozed, dismissed, expired and unverified requests do not light it up. A read-only view can show prompts from connected hooks without sending notifications.
 
 Click the cat and choose **⋯ → 仅用菜单栏** to clear the notch area. The cat now shows the **running session count**, including a zero when idle. Single-digit counts keep the same width. Hover for a status summary. Clicking the cat opens the same session panel just below the icon. Click the cat again or the chevron to close. **⋯** lets you switch sources, restore the top panel or quit.
 
@@ -85,6 +88,10 @@ This local view is read-only. You can explicitly return to verified sessions wit
 Returning from recent, current or selected Codex logs requires Node.js. AgentBell checks for a unique original file in the local sessions tree and verifies the first metadata record within the first 128 KiB. It retains no raw record. A matching terminal locator takes precedence. A verified Codex Desktop main thread needs no hook. The file identity and destination are checked again on click. External copies and unverifiable logs can show progress only.
 
 ## Top panel and settings
+
+<img src="docs/waiting.png" width="225" alt="Compact strip with an orange dot and zero running sessions">
+
+Here one agent is waiting for you and none are running. The space in the middle fits the Mac camera cutout.
 
 - The cat rings briefly on expansion or a new alert. Disable animation in settings or enable Reduce Motion in macOS to keep it still. [Icon credits](icons/NOTICE.md)
 - Hover over or click the strip at the top edge of the main display. On a Mac with a notch, the controls sit on either side of the camera. Use the page buttons for longer lists.

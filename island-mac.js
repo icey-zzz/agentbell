@@ -42,8 +42,8 @@ function createIslandPanel(target,iconFor,statusButton) {
     canvas.addSubview(b);
     return b;
   }
-  function picture(name,x,y,size) {
-    const image=iconFor(name,size);
+  function picture(name,x,y,size,waiting=false) {
+    const image=iconFor(name,size,waiting);
     if(!image) return null;
     const view=$.NSImageView.imageViewWithImage(image);
     view.frame=rect(x,y,size,size);
@@ -53,14 +53,14 @@ function createIslandPanel(target,iconFor,statusButton) {
 
   // Only the paw and bell change pose. No idle timer or perpetual animation.
   const poses=['left','right','left','right','agentbell'];
-  let cat,catSize,ringTimer,pose=0;
+  let cat,catSize,catWaiting,ringTimer,pose=0;
   function stopRing() {
     if(ringTimer) { ringTimer.invalidate; ringTimer=null; }
-    if(cat) cat.image=iconFor('agentbell',catSize);
+    if(cat) cat.image=iconFor('agentbell',catSize,catWaiting);
     pose=0;
   }
   function ringTick() {
-    const image=iconFor(poses[pose++],catSize);
+    const image=iconFor(poses[pose++],catSize,catWaiting);
     if(!image || !cat || pose>=poses.length) {stopRing();return;}
     cat.image=image;
   }
@@ -249,13 +249,15 @@ function createIslandPanel(target,iconFor,statusButton) {
     const mid=Math.floor(band/2);
     catSize=v.open?24:18;
     const catX=v.open?18:(catWidth-catSize)/2;
-    cat=picture('agentbell',catX,mid-catSize/2,catSize);
+    catWaiting=v.waiting>0;
+    cat=picture('agentbell',catX,mid-catSize/2,catSize,catWaiting);
     if(!cat) glyph('bell.fill',v.open?21:catX,mid-9,18,18,amber,'AgentBell');
     if(!v.open) {
       label(String(v.running),w-countWidth,mid-9,countWidth,12,v.running?status.busy:gray,0.3,center);
-      const expand=button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话，展开');
+      const waiting=catWaiting?' · 等你回应 '+v.waiting:'';
+      const expand=button('expand','',0,0,w,band,null,null,white,13,'执行中 '+v.running+' 个会话'+waiting+'，展开');
       // Keep the meaning available on hover without spending a menu-bar slot.
-      expand.toolTip=v.running+' running · 点击展开';
+      expand.toolTip=v.running+' running'+waiting+' · 点击展开';
     } else {
       label('AgentBell',48,mid-9,80,13,white,0.3);
       const moreX=inMenu?w-152:114;
@@ -278,6 +280,7 @@ function createIslandPanel(target,iconFor,statusButton) {
     const g=anchor || BellIsland.geometry(screen.frame,screen.safeAreaInsets?.top,
       screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea,v.running);
     v.readOnly=view.readOnly;
+    v.waiting=view.waiting;
     const width=v.open?g.expanded:g.compact;
     height=g.band+(v.open?v.height:0);
     const x=inMenu?g.x:v.open?Math.round(g.center-width/2):g.compactX;
