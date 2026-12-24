@@ -15,3 +15,7 @@
 .trae/hooks.json
 .trae-cn/hooks.json
 .pi/agent/extensions/agentbell.js
+
+# Local Windows runtime archives and extracted test packages
+/win-cache/
+/win-release/
